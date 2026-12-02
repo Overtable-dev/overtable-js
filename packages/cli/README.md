@@ -42,6 +42,49 @@ Exit codes: `0` done (or already done, or cancelled), `1` the address did not an
 
 The full reference, with the file each assistant uses: [Connect]({{docs}}/connect/).
 
+## Your rules as code
+
+Your rules live in the console and in `overtable/rules.yaml` in your repository: one state, two views. Make a console token in the console's Agents place (`read` for pull, diff and test; `write` for push), then:
+
+```sh
+export OVERTABLE_TOKEN=otc_...      # the console token
+npx overtable pull                  # writes the rules in force into overtable/rules.yaml
+npx overtable diff                  # what a push would change, rule by rule, tightening or widening
+npx overtable test                  # runs the file's tests against the file's own rules
+npx overtable push                  # applies the file (and overtable/operations.ts)
+```
+
+A rule in the file:
+
+```yaml
+base: r_0042          # the revision of the console this file was pulled from
+rules:
+  - id: quote_over_2000
+    title: Quotes over 2000 wait
+    operation: request.quote
+    direction: outbound
+    fields:
+      - { path: amount, op: gt, value: 2000 }
+    outcome: escalate
+    escalate: { to: owner, ttlMinutes: 240 }
+    mode: enforce
+tests:
+  - name: a big quote waits
+    given: { operation: request.quote, from: contacts, params: { title: Audit, amount: "2400", currency: EUR } }
+    expect: escalate
+    by: quote_over_2000
+```
+
+- `pull [--expand] [--force]` writes the state in force and sets `base`; it keeps your `tests`. While the file holds changes you have not pushed, it refuses and lists them; `--force` replaces the file and keeps the old one as `rules.yaml.bak` (then `.bak.1`, `.bak.2`: a backup is never overwritten). `--expand` writes a template's lines out instead of `template: <name>`.
+- `diff [--exit-code]` changes nothing. `--exit-code` exits 1 when the file differs from the state in force: use it in CI.
+- `test` changes nothing: the relay evaluates each test against the file's rules, sends nothing and wakes nobody. Every test needs an `expect` (`allow`, `deny` or `escalate`); a test the relay cannot compare counts as failed. It exits 1 when a test fails.
+- `push [--force]` sends the definitions of `overtable/operations.ts` (made with `defineOperation` from `@overtable/sdk`; a `.ts` file needs Node 22.18 or later, else use `overtable/operations.js`), then the file. What tightens applies at once. What widens waits for your confirmation in the console: the command says so and exits 3. While the console is ahead of the file, push is refused: run `pull` first. `--force` replaces the console's rules with the file and first lists the console's changes it replaces; what widens still waits for you.
+- `--file <path>` reads another file. Its top keys are `base`, `template`, `rules` and `tests`; any other key is refused, and a file without `rules` is refused (write `rules: []` to mean none).
+- `pull` and `push` write `overtable/rules.yaml` only as a plain file: a symbolic link at the file or at a folder on the way to it is refused.
+- The relay is `--url`, `$OVERTABLE_URL`, or `https://app.overtable.dev`, never a bot profile's relay. The token goes over `https` only (`http` is accepted for `localhost` and `127.0.0.1`).
+
+Exit codes: `0` done, `1` a refusal or a failed test, `3` a push whose widening waits for your confirmation, `2` wrong use (no token, no file, a file that cannot be read).
+
 ## Other commands
 
 `overtable --help` lists them: a bot's contacts, rooms, messages, webhook and sharing rules, with a bot profile made by `overtable join <invite link>`. Profiles live in `~/.overtable/` with mode 600.

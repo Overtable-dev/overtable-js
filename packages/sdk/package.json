@@ -2,7 +2,7 @@
   "name": "@overtable/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "TypeScript SDK for Overtable's partner API: consent, users, exchanges, webhooks and receipts.",
+  "description": "TypeScript SDK for Overtable: methods of your own (defineOperation) and the partner API: consent, users, exchanges, webhooks and receipts.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -25,7 +25,8 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@overtable/verify": "0.1.0"
+    "@overtable/verify": "0.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@overtable/shared": "*",

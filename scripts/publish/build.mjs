@@ -152,7 +152,51 @@ export function checkStaged(dir, manifest) {
     }
   }
   for (const f of ["README.md", "CHANGELOG.md", "LICENSE"]) if (!existsSync(join(dir, f))) problems.push(`missing ${f}`);
+  // esbuild writes the path of every inlined file as a comment: third-party code needs its notice in the LICENSE.
+  const license = existsSync(join(dir, "LICENSE")) ? readFileSync(join(dir, "LICENSE"), "utf8") : "";
+  const notices = license.includes(NOTICES_HEADING) ? license.slice(license.indexOf(NOTICES_HEADING)) : "";
+  const inlined = new Set();
+  for (const file of walk(dir).filter((f) => /\.m?js$/.test(f)))
+    for (const m of readFileSync(file, "utf8").matchAll(/^\/\/ (\S+)$/gm)) {
+      const pkg = packageDirOf(m[1]);
+      if (pkg) inlined.add(pkg.name);
+    }
+  for (const name of [...inlined].sort()) if (!new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} \\S+ \\(`, "m").test(notices)) problems.push(`the bundle inlines ${name}, and the LICENSE has no notice for it`);
   return problems;
+}
+
+/** The heading of the notices the build appends to a staged LICENSE. */
+export const NOTICES_HEADING = "Third-party code bundled in this package";
+
+/** The npm package a bundled file comes from, from its last node_modules folder; null for this repository's own code. */
+export function packageDirOf(path) {
+  const m = /^(.*\bnode_modules\/)((?:@[^/]+\/)?[^/]+)\//.exec(path.replaceAll("\\", "/"));
+  return m ? { name: m[2], dir: `${m[1]}${m[2]}` } : null;
+}
+
+/**
+ * The third-party packages esbuild inlined (the inputs of its metafile under a node_modules folder), with
+ * their licence text: npm's own dependencies stay imports and are not here. Sorted by name.
+ */
+export function thirdPartyOf(inputs, root) {
+  const found = new Map();
+  for (const input of inputs) {
+    const pkg = packageDirOf(input);
+    if (!pkg || found.has(pkg.dir)) continue;
+    const dir = resolve(root, pkg.dir);
+    const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    const licenseFile = readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(f));
+    if (!licenseFile) throw new Error(`${meta.name}@${meta.version} is bundled but ships no licence file to copy`);
+    found.set(pkg.dir, { name: meta.name, version: meta.version, license: meta.license ?? "see below", text: readFileSync(join(dir, licenseFile), "utf8").trim() });
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+}
+
+/** What the build appends to the LICENSE of a package that inlines third-party code. Empty when it inlines none. */
+export function noticesOf(packages) {
+  if (packages.length === 0) return "";
+  const parts = packages.map((p) => `${p.name} ${p.version} (${p.license})\n\n${p.text}`);
+  return `\n\n${"-".repeat(72)}\n${NOTICES_HEADING}\n\nThe files in dist/ include code of the packages below, each under its own licence:\n\n${parts.join(`\n\n${"-".repeat(72)}\n\n`)}\n`;
 }
 
 async function bundle(config, pkg, version, outDir) {
@@ -170,7 +214,9 @@ async function bundle(config, pkg, version, outDir) {
       join(wsDir, src),
     ]),
   );
-  await build({
+  const result = await build({
+    absWorkingDir: ROOT,
+    metafile: true,
     entryPoints,
     outdir: join(outDir, "dist"),
     bundle: true,
@@ -214,7 +260,10 @@ async function bundle(config, pkg, version, outDir) {
   for (const f of ["README.md", "CHANGELOG.md"]) {
     if (existsSync(join(wsDir, f))) writeFileSync(join(outDir, f), readFileSync(join(wsDir, f), "utf8").replaceAll("{{docs}}", config.docs.replace(/\/+$/, "")));
   }
-  cpSync(existsSync(join(wsDir, "LICENSE")) ? join(wsDir, "LICENSE") : join(ROOT, "LICENSE"), join(outDir, "LICENSE"));
+  // The package's own licence, then the notice of every third-party package its bundle inlines (zod's MIT
+  // text in the CLI, which inlines zod v3 through @overtable/shared): their licences ask for it.
+  const ownLicense = readFileSync(existsSync(join(wsDir, "LICENSE")) ? join(wsDir, "LICENSE") : join(ROOT, "LICENSE"), "utf8");
+  writeFileSync(join(outDir, "LICENSE"), `${ownLicense.trimEnd()}\n${noticesOf(thirdPartyOf(Object.keys(result.metafile.inputs), ROOT))}`);
   writeFileSync(join(outDir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -232,7 +281,8 @@ async function main(argv) {
   if (tsc) {
     const order = ["shared", ...config.packages.map((p) => p.workspace)];
     // The private repository has an incremental build script; the public copy builds each workspace with tsc.
-    if (existsSync(join(ROOT, "scripts/ci/build.sh"))) execFileSync("bash", [join(ROOT, "scripts/ci/build.sh"), "--only", order.join(",")], { stdio: "inherit", cwd: ROOT });
+    // Published packages build with TypeScript 5, the compiler of the image, whatever the shell exports.
+    if (existsSync(join(ROOT, "scripts/ci/build.sh"))) execFileSync("bash", [join(ROOT, "scripts/ci/build.sh"), "--only", order.join(",")], { stdio: "inherit", cwd: ROOT, env: { ...process.env, OVERTABLE_TSC: "5" } });
     else for (const ws of order) execFileSync(join(ROOT, "node_modules/.bin/tsc"), ["-p", join("packages", ws, "tsconfig.json")], { stdio: "inherit", cwd: ROOT });
   }
   rmSync(OUT, { recursive: true, force: true });

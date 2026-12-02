@@ -2,6 +2,10 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break the API.
 
+## 0.2.0 (2026-12-02)
+
+No change to the server. Released with the four other packages at the same version.
+
 ## 0.1.0 (2026-11-14)
 
 First publication on npm.

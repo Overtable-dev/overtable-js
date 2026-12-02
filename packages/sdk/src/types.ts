@@ -50,7 +50,7 @@ export interface TokenResponse {
 
 export interface PartnerBranding {
   partner: string;
-  /** "via Collabnod" */
+  /** "via <partner name>" */
   label: string;
   logoUrl: string | null;
   color: string | null;
