@@ -1,6 +1,6 @@
 {
   "$comment": "The npm packages built from this repository (docs/publishing.md). Names, licence, repository and the docs address the READMEs link to ({{docs}}) are the owner's to change here, and only here: scripts/publish/build.mjs writes every published package.json from this file. Order is the publication order: a package comes after the ones it depends on.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": "https://github.com/Overtable-dev/overtable-js",
   "homepage": "https://overtable.dev",
@@ -30,10 +30,10 @@
     {
       "workspace": "sdk",
       "name": "@overtable/sdk",
-      "description": "TypeScript SDK for Overtable's partner API: consent, users, exchanges, webhooks and receipts.",
+      "description": "TypeScript SDK for Overtable: methods of your own (defineOperation), and the partner API: consent, users, exchanges, webhooks and receipts.",
       "keywords": ["overtable", "sdk", "oauth", "webhooks", "ai-agents"],
       "entries": { ".": "src/index.ts" },
-      "dependencies": ["@overtable/verify"]
+      "dependencies": ["@overtable/verify", "zod"]
     },
     {
       "workspace": "mcp",

@@ -92,9 +92,10 @@ async function main(argv) {
   const names = publishedNames(config);
 
   if (build && tsc) {
-    // The packages, and what the local relay needs: relay and conformance (its in-process bootstrap).
+    // The packages, and what the local relay needs: relay and conformance (its in-process bootstrap). Every
+    // workspace in dependency order, as copy-packages builds: the relay needs connector-kit and connectors first.
     const tsc = relayRun
-      ? run("bash", [join(ROOT, "scripts/ci/build.sh"), "--only", "shared,relay,verify,schemas,sdk,mcp,cli,conformance"], { cwd: ROOT, stdio: "inherit" })
+      ? run("bash", [join(ROOT, "scripts/ci/build.sh"), "--no-scripts"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, OVERTABLE_TSC: "5" } })
       : run(process.execPath, [join(ROOT, "scripts/publish/build.mjs"), ...(version ? ["--version", version] : [])], { cwd: ROOT, stdio: "inherit" });
     if (tsc.code !== 0) throw new Error("tsc build failed");
   }

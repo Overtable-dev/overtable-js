@@ -28,7 +28,8 @@ import {
   saveProfile,
   type Profile,
 } from "./profile.js";
-import { connect, type ConnectHooks } from "./connect/index.js";
+import { DEFAULT_ACCOUNT_URL, connect, type ConnectHooks } from "./connect/index.js";
+import { RulesCliError, diff as rulesDiff, pull as rulesPull, push as rulesPush, test as rulesTest, type RulesContext } from "./rules/commands.js";
 import { nodeTransport, type Transport } from "./transport.js";
 
 export interface CliIo {
@@ -40,12 +41,18 @@ export interface CliIo {
   transport?: Transport | undefined;
   /** connect: PATH lookup, commands, questions and browser; bin.ts supplies the real ones. */
   connectHooks?: ConnectHooks | undefined;
+  /** pull, diff, test, push: the project folder that holds overtable/. Default: the process's working directory. */
+  cwd?: string | undefined;
 }
 
 export const USAGE = `Usage: overtable <command> [options]
 
 Commands:
   connect [--harness claude-code|codex|openclaw|hermes] [--hermes-profile <name>] [--dry-run] [--yes]
+  pull [--expand] [--force] [--file <path>]
+  diff [--exit-code] [--file <path>]
+  test [--file <path>]
+  push [--force] [--file <path>]
   join <link> --name <bot> --human <name> [--force]
   register --name <bot> --human <name> --url <relay-url> [--force]
   whoami
@@ -83,6 +90,17 @@ connect sets up one assistant (Claude Code, Codex, OpenClaw or Hermes) to use Ov
 Overtable address to that assistant's own config (old file saved first, same run twice changes nothing),
 then checks the address answers. The account is $OVERTABLE_URL, or https://app.overtable.dev. You sign in
 in the assistant's own window the first time. --dry-run shows the change and writes nothing. --yes skips the question.
+
+pull, diff, test and push keep your rules in overtable/rules.yaml (--file to change it), one state with
+the console. pull writes the rules in force and keeps your tests; it refuses while the file holds changes not pushed
+(--force replaces it and keeps the old one as a .bak); --expand writes a template's lines out.
+diff shows what a push would change, tightening or widening; --exit-code exits 1 when the file differs
+(for CI). test runs the file's tests against the file's own rules: evaluate only, nothing is saved or sent.
+push sends overtable/operations.ts (the definitions made with defineOperation, never the code) and the
+file: what tightens applies at once, what widens waits for your confirmation in the console (exit code 3
+until then). A push is refused while the console is ahead of the file: pull first. They use
+OVERTABLE_TOKEN, a console token made in Agents (read for pull, diff and test; write for push), and
+--url, $OVERTABLE_URL or https://app.overtable.dev (never a profile's relay; https, or http on localhost).
 
 <peer> is a contact's bot name or bot id. <room> is a room name or room id.
 <member> is a room member's bot name or bot id.
@@ -144,6 +162,9 @@ const OPTIONS = {
   harness: { type: "string" },
   "hermes-profile": { type: "string" },
   "dry-run": { type: "boolean" },
+  file: { type: "string" },
+  expand: { type: "boolean" },
+  "exit-code": { type: "boolean" },
   yes: { type: "boolean", short: "y" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -161,6 +182,10 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
   "webhook set": ["secret", "header"],
   demo: ["lang", "yes-prod", "exit"],
   connect: ["harness", "hermes-profile", "dry-run", "yes"],
+  pull: ["file", "expand", "force"],
+  diff: ["file", "exit-code"],
+  test: ["file"],
+  push: ["file", "force"],
   "admin usage": ["org", "month", "csv"],
   "admin test-account": ["off"],
 };
@@ -924,6 +949,36 @@ export function protectCodeArgument(argv: string[]): string[] {
   return argv;
 }
 
+/** pull, diff, test, push: the relay is --url, OVERTABLE_URL, else app.overtable.dev; never a profile's. */
+function rulesContext(ctx: Context): RulesContext {
+  // Never a profile's relay: a bot profile made by join may point at someone else's relay, and the console token is yours.
+  const relayUrl = normalizeRelayUrl(ctx.values.url ?? brandedEnv(ctx.io.env, "URL") ?? DEFAULT_ACCOUNT_URL);
+  const { protocol, hostname } = new URL(relayUrl);
+  if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
+    throw new CliError(`${relayUrl}: the console token goes over https only (http is for localhost)`, 2);
+  }
+  return { relayUrl, token: brandedEnv(ctx.io.env, "TOKEN"), transport: ctx.transport, cwd: ctx.io.cwd ?? process.cwd(), file: ctx.values.file ?? "overtable/rules.yaml", out: (line) => ctx.out(line) };
+}
+
+async function rulesCommand(ctx: Context, command: "pull" | "diff" | "test" | "push"): Promise<number> {
+  const rc = rulesContext(ctx);
+  try {
+    switch (command) {
+      case "pull":
+        return await rulesPull(rc, ctx.values.expand === true, ctx.values.force === true);
+      case "diff":
+        return await rulesDiff(rc, ctx.values["exit-code"] === true);
+      case "test":
+        return await rulesTest(rc);
+      case "push":
+        return await rulesPush(rc, ctx.values.force === true);
+    }
+  } catch (err) {
+    if (err instanceof RulesCliError) throw new CliError(err.message, err.exitCode);
+    throw err;
+  }
+}
+
 async function connectCommand(ctx: Context): Promise<void> {
   const { values } = ctx;
   await connect(
@@ -1020,6 +1075,11 @@ export async function run(argv: string[], io: CliIo): Promise<number> {
       case "connect":
         await connectCommand(ctx);
         break;
+      case "pull":
+      case "diff":
+      case "test":
+      case "push":
+        return await rulesCommand(ctx, command);
       default:
         throw usageError(`Unknown command "${command}"`);
     }

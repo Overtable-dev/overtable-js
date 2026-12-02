@@ -1,7 +1,7 @@
 {
   "name": "overtable-js",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sources of the Overtable npm packages, published from this repository with provenance",
   "type": "module",
   "workspaces": [

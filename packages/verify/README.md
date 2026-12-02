@@ -53,6 +53,19 @@ On the command line, `--public-key <key>` does the same with one key (Ed25519 SP
 | `verifyReceiptExport(json, { trustedKeys? })` | An owner's export (`overtable-receipt-export-v1`): every receipt, each trace against its receipt, each thread's chain. |
 | `canonicalJson`, `receiptHashOf`, `parseReceipt` | The pieces: canonical JSON (keys sorted), the SHA-256 of a payload, the shape of a receipt. |
 
+## Sealed receipts (several owners)
+
+An exchange between three or more owners ends with one receipt that every party holds, `overtable-receipt-v2`: the parties with the version of the rules each applied, and the operations in order with their outcome. The typed fields are not in it, only salted digests. Each party also holds a disclosure that opens the fields it was entitled to see:
+
+```js
+import { verifyDisclosure } from "@overtable/verify";
+
+verifyDisclosure(receipt, disclosure, { trustedKeys: keys });
+// { ok: true, fields: [{ seq: 1, path: "ask.from", value: "2030-01-10" }, ...] }
+```
+
+It checks the receipt first (the same codes as `verifyReceipt`), then each opening against its operation's digests; a forged value, another receipt or someone who is not a party fails with `bad_disclosure`. On the command line, give both files: `overtable-verify receipt.json disclosure.json`.
+
 ## Command
 
 ```text

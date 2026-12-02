@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { RECEIPT_FORMAT_V2, sealedPayloadProblem } from "./sealed.js";
 
 /**
  * Overtable's signed receipts, checked offline: no network, no
@@ -19,7 +20,7 @@ export const AGREEMENT_AUTHORITY_VERSION = 2;
 const DECISION_METHODS = new Set(["passkey", "email_code", "trusted_device", "session", "approval_link", "partner"]);
 const OWNER_METHODS = new Set([...DECISION_METHODS, "agent_reported"]);
 const DECISIONS = new Set(["approved", "rejected"]);
-const ACTION_TYPES = new Set(["send_to_bot", "send_to_room", "request_answer", "commitment", "plan_vote", "engagement_rule", "engagement_hold", "offer_grid", "held_request"]);
+const ACTION_TYPES = new Set(["send_to_bot", "send_to_room", "request_answer", "commitment", "plan_vote", "engagement_rule", "engagement_hold", "offer_grid", "held_request", "vault_release"]);
 
 export interface ReceiptSignature {
   alg: string;
@@ -32,7 +33,8 @@ export interface ReceiptSignature {
 
 export interface SignedReceipt {
   payload: {
-    format: typeof RECEIPT_FORMAT;
+    /** overtable-receipt-v1 (an agreement or a decision) or overtable-receipt-v2 (a sealed multi-party exchange). */
+    format: typeof RECEIPT_FORMAT | typeof RECEIPT_FORMAT_V2;
     id: string;
     subject: { kind: string; contentHash?: string; [key: string]: unknown };
     parties?: unknown[];
@@ -96,16 +98,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const isDigest = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
-/** A signed receipt, or null when the object is not overtable-receipt-v1. */
+/** A signed receipt, or null when the object is neither overtable-receipt-v1 nor overtable-receipt-v2. */
 export function parseReceipt(raw: unknown): SignedReceipt | null {
   if (!isRecord(raw) || !isRecord(raw.payload) || !isRecord(raw.signature)) return null;
-  if (raw.payload.format !== RECEIPT_FORMAT || typeof raw.payload.id !== "string") return null;
+  if ((raw.payload.format !== RECEIPT_FORMAT && raw.payload.format !== RECEIPT_FORMAT_V2) || typeof raw.payload.id !== "string") return null;
   if (typeof raw.receiptHash !== "string") return null;
   return raw as unknown as SignedReceipt;
 }
 
 /** What is wrong with a signed payload's shape, or null when it is a receipt this draft defines. */
 export function receiptPayloadProblem(payload: Record<string, unknown>): string | null {
+  if (payload.format === RECEIPT_FORMAT_V2) return sealedPayloadProblem(payload);
   const subject = payload.subject;
   if (!isRecord(subject) || typeof subject.kind !== "string") return "subject missing";
   if (payload.decisions !== undefined) {
@@ -184,7 +187,7 @@ export function verifyReceipt(raw: unknown, options: VerifyReceiptOptions = {}):
     }
   }
   const signed = parseReceipt(value);
-  if (!signed) return { ok: false, code: "bad_format", message: "Not an overtable-receipt-v1 object." };
+  if (!signed) return { ok: false, code: "bad_format", message: "Not an overtable-receipt-v1 or overtable-receipt-v2 object." };
   if (receiptHashOf(signed.payload) !== signed.receiptHash) {
     return { ok: false, code: "bad_hash", message: "receiptHash does not match the payload." };
   }

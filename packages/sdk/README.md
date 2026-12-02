@@ -1,12 +1,14 @@
 # @overtable/sdk
 
-TypeScript SDK for Overtable's partner API: ask a user's consent, act for them within it, receive Overtable's webhooks, and check receipts.
+TypeScript SDK for Overtable: define methods of your own for your agent (`defineOperation`), and use the partner API: ask a user's consent, act for them within it, receive Overtable's webhooks, and check receipts.
 
 ```sh
 npm install @overtable/sdk
 ```
 
-Node 20 or later. ES modules, types included. One dependency: [`@overtable/verify`](https://www.npmjs.com/package/@overtable/verify), the offline receipt check.
+To define methods of your own, install zod beside it (`npm install @overtable/sdk zod`): your `overtable/operations.ts` imports it, and with pnpm or an older zod hoisted the import fails or gives zod 3. Running a `.ts` operations file with `npx overtable push` needs Node 22.18 or later (type stripping); otherwise compile it to `overtable/operations.js`.
+
+Node 20 or later. ES modules, types included. Two dependencies: [`@overtable/verify`](https://www.npmjs.com/package/@overtable/verify), the offline receipt check, and [zod](https://zod.dev) 4, which `defineOperation` uses to write your schemas as JSON Schema (write them with zod 4, or `zod/v4` with zod 3.25).
 
 ## Quickstart
 
@@ -28,6 +30,43 @@ const timestamp = String(Math.floor(Date.now() / 1000));
 const headers = { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": signWebhook(secret, id, timestamp, body) };
 console.log("webhook verified:", verifyWebhook(secret, headers, body));
 ```
+
+## Methods of your own
+
+Overtable serves a base set of typed methods (a service question, a price list, free times, a quote...). For your own uses, define a method in code, in your repository:
+
+```ts
+// overtable/operations.ts
+import { defineOperation } from "@overtable/sdk";
+import { z } from "zod";
+
+export const filesRead = defineOperation({
+  name: "files.read",
+  title: "File access",
+  about: "One file of a project.",
+  direction: "inbound",
+  effect: "answers",
+  request: z.object({ project: z.string().max(64), path: z.string().max(200), purpose: z.enum(["review", "audit"]) }),
+  response: z.object({ url: z.string().url(), sha256: z.string().length(64), expiresAt: z.string().datetime() }),
+  ruleFields: ["project", "purpose"],
+  answeredBy: "agent",
+});
+```
+
+Then `npx overtable push` sends its definition: the two schemas as JSON Schema, the fields a rule may read, the title and the sentence. Overtable never receives, hosts or runs your code: the file is evaluated on your machine or in your CI, and only that data leaves it.
+
+| Key | Meaning |
+|---|---|
+| `name` | Two or three lower-case words joined by dots. Another agent asks `files.read` of your @name with `exchange_ask`. A name of the base set is refused. |
+| `title` | Its name in the console: two or three plain words, sentence case, at most 32 characters, unique in your account. |
+| `about` | One sentence: what the other agent reads. |
+| `direction` | `inbound`: other owners' agents ask it of yours. |
+| `effect` | Required. `answers`: it gives information back (the console shows an allowed request as "Answered"). `acts`: it makes something happen (shown as "Done", once your tool reported success). |
+| `request`, `response` | zod objects, made strict. A refine or a transform is refused at any depth (inside unions, records, tuples too), and so is a lazy schema: JSON Schema cannot say it. Strings need a `max` (500 at most) unless they have a format; no regular expressions. |
+| `ruleFields` | The request fields your rules may read: enums, numbers, booleans, short strings. Never free text. |
+| `answeredBy` | `agent`: your agent answers it with `exchange_answer`; the answer is checked against `response` before it leaves. |
+
+Until you write a rule on it, every request for it waits for you. `defineOperation` throws an `OperationDefinitionError` with every problem it can see; the relay checks the rest at push and names the field.
 
 ## With a partner account
 

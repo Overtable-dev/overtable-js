@@ -1,7 +1,16 @@
 /**
- * @overtable/sdk: build a vertical on Overtable's partner API: consent, users, exchanges, webhooks
- * and receipts.
+ * @overtable/sdk: define methods of your own (defineOperation), and build a vertical on Overtable's
+ * partner API: consent, users, exchanges, webhooks and receipts.
  */
+export {
+  defineOperation,
+  operationsOf,
+  OperationDefinitionError,
+  OPERATION_MARK,
+  type OperationSpec,
+  type OperationDefinition,
+  type DefinedOperation,
+} from "./operations.js";
 export {
   OvertablePartner,
   PartnerUser,
