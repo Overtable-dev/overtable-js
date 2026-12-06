@@ -28,6 +28,80 @@ export type PeopleHarness = (typeof PEOPLE_HARNESSES)[number];
 export const isPeopleHarness = (id: HarnessId): id is PeopleHarness => (PEOPLE_HARNESSES as readonly string[]).includes(id);
 
 export const PLUGIN_ID = "overtable";
+
+/**
+ * What OpenClaw asks the person to approve for a plugin it installs from a path (its "capability consent"):
+ * the surface the plugin's manifest declares. The surface connect approves for the person: exactly the one
+ * tool confirm_identity, nothing else (Founder Mode, 6 December 2026, after a real OpenClaw 2026.12.3 asked
+ * for consent on it). Anything more, or any manifest field connect does not know, is listed and asked again.
+ */
+export const OPENCLAW_APPROVED_SURFACE = ["tools: confirm_identity"] as const;
+/** Manifest fields that declare nothing OpenClaw asks consent for. */
+const OPENCLAW_PLAIN_FIELDS = new Set(["id", "name", "description", "version", "categories", "activation", "configSchema", "contracts", "$schema"]);
+
+/** The surface an OpenClaw plugin folder declares, one "kind: value" line each, sorted; null if its manifest cannot be read. */
+export function openclawSurface(dir: string): string[] | null {
+  let manifest: Record<string, unknown>;
+  try {
+    manifest = JSON.parse(readFileSync(join(dir, "openclaw.plugin.json"), "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return null;
+  const surface: string[] = [];
+  for (const [key, value] of Object.entries(manifest)) {
+    if (key === "contracts") {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+      for (const [kind, items] of Object.entries(value as Record<string, unknown>)) {
+        for (const item of Array.isArray(items) ? items : [items]) surface.push(`${kind}: ${typeof item === "string" ? item : JSON.stringify(item)}`);
+      }
+    } else if (!OPENCLAW_PLAIN_FIELDS.has(key)) {
+      // A list of names reads as OpenClaw records it ("channels: sms"); anything else as written.
+      if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")) for (const item of value) surface.push(`${key}: ${item}`);
+      else surface.push(`${key}: ${JSON.stringify(value)}`);
+    }
+  }
+  return surface.sort();
+}
+
+/** True when the plugin declares exactly what connect approves for the person, and nothing else. */
+export function openclawSurfaceApproved(surface: string[] | null): boolean {
+  return surface !== null && surface.length === OPENCLAW_APPROVED_SURFACE.length && surface.every((line, i) => line === OPENCLAW_APPROVED_SURFACE[i]);
+}
+/**
+ * What OpenClaw recorded as approved for the installed plugin, from `openclaw plugins inspect overtable --json`
+ * (`install.acceptedSurface`), in the lines of openclawSurface ("tools: confirm_identity"). Its `contracts` list
+ * repeats the other kinds in that form, so a line is counted once. Null when the answer cannot be read.
+ */
+export function openclawRecordedSurface(result: { status: number; stdout: string }): string[] | null {
+  if (result.status !== 0) return null;
+  let answer: unknown;
+  try {
+    answer = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+  } catch {
+    return null;
+  }
+  const accepted = (answer as { install?: { acceptedSurface?: unknown } } | null)?.install?.acceptedSurface;
+  if (typeof accepted !== "object" || accepted === null || Array.isArray(accepted)) return null;
+  const lines = new Set<string>();
+  for (const [kind, items] of Object.entries(accepted as Record<string, unknown>)) {
+    if (!Array.isArray(items)) return null;
+    for (const item of items) {
+      if (kind === "contracts") lines.add(typeof item === "string" ? item : `contracts: ${JSON.stringify(item)}`);
+      else lines.add(`${kind}: ${typeof item === "string" ? item : JSON.stringify(item)}`);
+    }
+  }
+  return [...lines].sort();
+}
+
+/**
+ * True when what OpenClaw recorded is what the person approved: the one tool confirm_identity, and nothing
+ * outside the surface they were shown (exactly confirm_identity when connect approved it for them).
+ */
+export function openclawRecordedApproved(recorded: string[] | null, approved: readonly string[]): boolean {
+  return recorded !== null && recorded.includes(OPENCLAW_APPROVED_SURFACE[0]) && recorded.every((line) => approved.includes(line));
+}
+
 export const PEOPLE_PLUGIN_PATH = "/v1/people/plugin";
 export const PEOPLE_ENFORCE_PATH = "/v1/people/enforce";
 export const PEOPLE_MODE_PATH = "/v1/people/mode";
@@ -132,6 +206,8 @@ export interface PeopleIo {
   transport: Transport;
   which: (command: string) => string | undefined;
   exec?: ((command: string, args: string[]) => number) | undefined;
+  /** Runs a command and returns what it printed: connect reads OpenClaw's record of what was approved. */
+  capture?: ((command: string, args: string[]) => { status: number; stdout: string }) | undefined;
   ask?: ((question: string) => Promise<string>) | undefined;
   pluginSource?: ((harness: PeopleHarness) => string | undefined) | undefined;
 }
@@ -244,7 +320,13 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
     out("checkNoPlugin", { harness: label });
     return null;
   }
-  out("checkWillInstall", { harness: label, path: home });
+  // OpenClaw asks the person to approve what a plugin installed from a path declares. connect approves it for
+  // them only while that is exactly the one tool confirm_identity; anything more is listed and asked again.
+  const surface = o.harness === "openclaw" ? openclawSurface(source) : null;
+  const preApproved = o.harness === "openclaw" && openclawSurfaceApproved(surface);
+  if (preApproved) out("checkWillInstallApproved", { path: home });
+  else out("checkWillInstall", { harness: label, path: home });
+  if (o.harness === "openclaw" && !preApproved) out("checkAsksMore", { surface: surface === null ? "a manifest I cannot read" : surface.join(", ") });
   // A dry run stops here; connect says that nothing was written.
   if (o.dryRun) return null;
   if (!o.yes) {
@@ -254,6 +336,17 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
       out("cancelled");
       return null;
     }
+  }
+  // More than the approved surface: a question of its own, never covered by --yes; no answer means no.
+  let approve = preApproved;
+  if (o.harness === "openclaw" && !preApproved && surface !== null && io.ask) {
+    approve = ["y", "yes", "o", "oui"].includes((await io.ask(`${say(o.lang, "checkApproveMore")} [${o.lang === "fr" ? "o/N" : "y/N"}] `)).trim().toLowerCase());
+  }
+  // Not approved: stop before anything is registered or written (review of #702, S2). OpenClaw shows its own
+  // review when the person runs the install without the flag.
+  if (o.harness === "openclaw" && !approve) {
+    out("checkNotApproved", { command: `openclaw plugins install ${source} --force` });
+    return null;
   }
 
   const auth = { authorization: `Bearer ${o.token}` };
@@ -321,7 +414,7 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
   out(starter.written ? (mode.mode === "observing" ? "checkStarter" : "checkStarterEnforcing") : "checkStarterKept", { path: starter.path, count: STARTER_RULES.length, home });
 
   writeWhole(join(home, PEOPLE_SETTINGS_FILE), `${JSON.stringify({ url: base })}\n`, 0o600);
-  if (o.harness === "openclaw") installOpenclaw(io, o, base, source, out);
+  if (o.harness === "openclaw") installOpenclaw(io, o, base, source, out, surface ?? []);
   else installHermes(io, o, base, source, out);
 
   // The one line the owner asked for: the mode, and how to turn the rules on.
@@ -329,19 +422,35 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
   return mode.mode === "observing" ? "observing" : "enforcing";
 }
 
-function installOpenclaw(io: PeopleIo, o: PeopleOptions, base: string, source: string, out: (key: ConnectKey, vars?: Record<string, string | number>) => void): void {
-  const install = ["plugins", "install", source, "--force"];
-  if (!io.exec || !io.which("openclaw")) {
+function installOpenclaw(io: PeopleIo, o: PeopleOptions, base: string, source: string, out: (key: ConnectKey, vars?: Record<string, string | number>) => void, approved: readonly string[]): void {
+  // --accept-capabilities: the person's approval in OpenClaw, given by connect only for the approved surface
+  // (OpenClaw 2026.12.3 refuses a path install without it: "requires capability consent").
+  const install = ["plugins", "install", source, "--force", "--accept-capabilities"];
+  if (!io.exec || !io.capture || !io.which("openclaw")) {
     out("checkByHand", { command: `openclaw ${install.join(" ")}` });
     return;
   }
+  // Read again just before the install: the manifest approved at the question is the one installed.
+  const now = openclawSurface(source);
+  if (now === null || now.length !== approved.length || now.some((line, i) => line !== approved[i])) throw new CliError(`${say(o.lang, "checkManifestChanged")} ${say(o.lang, "checkWhatStays", { home: overtableHome(o.plan) })}`, 1);
   // --force: a source from a path, not ClawHub, and a reinstall over the plugin's earlier copy.
   if (io.exec("openclaw", install) !== 0) {
     throw new CliError(say(o.lang, "checkInstallFailed", { command: `openclaw ${install.join(" ")}` }), 1);
   }
+  // The flag approves whatever this OpenClaw asks for, so what it recorded is checked, not only our manifest:
+  // anything outside what the person approved (for connect's own approval, anything but the one tool
+  // confirm_identity) is uninstalled at once, and connect stops (review of #702, S2).
+  const recorded = openclawRecordedSurface(io.capture("openclaw", ["plugins", "inspect", PLUGIN_ID, "--json"]));
+  if (!openclawRecordedApproved(recorded, approved)) {
+    const uninstall = ["plugins", "uninstall", PLUGIN_ID, "--force"];
+    const removed = io.exec("openclaw", uninstall) === 0;
+    const vars = { surface: recorded === null ? "a record I cannot read" : recorded.length === 0 ? "nothing" : recorded.join(", "), command: `openclaw ${uninstall.join(" ")}`, home: overtableHome(o.plan) };
+    // The registration and the files are kept (review of #702): the message says plainly what stays.
+    throw new CliError(`${say(o.lang, removed ? "checkRecordedMore" : "checkRecordedMoreKept", vars)} ${say(o.lang, removed ? "checkWhatStays" : "checkWhatStaysKept", vars)}`, 1);
+  }
   // Always set: a later connect to the default relay must not leave an earlier address (review of #634, finding 5).
   io.exec("openclaw", ["config", "set", `plugins.entries.${PLUGIN_ID}.config.url`, base]);
-  out(io.exec("openclaw", ["plugins", "inspect", PLUGIN_ID]) === 0 ? "checkLoaded" : "checkNotLoaded", { harness: "OpenClaw" });
+  out("checkLoaded", { harness: "OpenClaw" });
   out("checkRestart", { harness: "OpenClaw" });
 }
 

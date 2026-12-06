@@ -16,6 +16,7 @@ export interface ConnectHooks {
   which?: (command: string) => string | undefined;
   /** Runs a command; returns its exit status. */
   exec?: (command: string, args: string[]) => number;
+  capture?: (command: string, args: string[]) => { status: number; stdout: string };
   /** One question, one line back. Absent means no terminal to ask. */
   ask?: (question: string) => Promise<string>;
   /** Opens a page in the browser; returns false if it could not. */
@@ -170,7 +171,7 @@ export async function connect(io: ConnectIo, opts: ConnectOptions): Promise<void
   if (isPeopleHarness(harnessId)) {
     // OpenClaw and Hermes: the check for requests from people, at the harness's hook (src/connect/people.ts).
     const installed = await connectPeople(
-      { env: io.env, stdout: io.stdout, transport: io.transport, which: io.hooks.which ?? (() => undefined), exec: io.hooks.exec, ask: io.hooks.ask, pluginSource: io.hooks.pluginSource },
+      { env: io.env, stdout: io.stdout, transport: io.transport, which: io.hooks.which ?? (() => undefined), exec: io.hooks.exec, capture: io.hooks.capture, ask: io.hooks.ask, pluginSource: io.hooks.pluginSource },
       { harness: harnessId, relayUrl, defaultUrl: DEFAULT_ACCOUNT_URL, token, plan: planEnv, dryRun: opts.dryRun, yes: opts.yes, lang },
     );
     if (opts.dryRun) {

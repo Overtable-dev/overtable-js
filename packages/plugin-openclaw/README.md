@@ -59,14 +59,14 @@ npx overtable connect --harness openclaw
 
 `connect` registers the agent with Overtable (a new agent starts observing: nothing is blocked),
 writes the agent key and the marks file, then installs this plugin from the copy the `overtable`
-package ships (`openclaw plugins install <folder> --force`) and sets its `url`. The same plugin is
+package ships (`openclaw plugins install <folder> --force --accept-capabilities`, approving its one tool, `confirm_identity`) and sets its `url`. The same plugin is
 this package, `@overtable/openclaw-plugin`.
 
 By hand, from a checkout of the source repository:
 
 ```sh
 npm run build -w @overtable/openclaw-plugin
-openclaw plugins install ./packages/plugin-openclaw
+openclaw plugins install ./packages/plugin-openclaw --accept-capabilities
 openclaw plugins enable overtable
 ```
 

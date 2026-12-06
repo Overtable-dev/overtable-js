@@ -32,6 +32,10 @@ const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 const connectHooks: ConnectHooks = {
   which,
   exec: (command, args) => spawnSync(command, args, { stdio: "inherit" }).status ?? 1,
+  capture: (command, args) => {
+    const run = spawnSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    return { status: run.status ?? 1, stdout: run.stdout ?? "" };
+  },
   ...(interactive
     ? {
         ask: async (question: string) => {
