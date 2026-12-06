@@ -263,7 +263,7 @@ export class CliRelayClient {
     return this.request("POST", "/v1/admin/recover", target);
   }
 
-  adminSetTestAccount(botId: string, test: boolean): Promise<{ humanId: string; test: boolean; bots: number }> {
+  adminSetTestAccount(botId: string, test: boolean): Promise<{ humanId: string | null; test: boolean; bots: number }> {
     return this.request("POST", "/v1/admin/test-account", { botId, test });
   }
 

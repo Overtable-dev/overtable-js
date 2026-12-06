@@ -1,0 +1,601 @@
+{
+ "_about": "confirm_identity (Founder Mode, F5), replayed by the TypeScript core (src/confirm.test.ts) and by the Hermes plugin's Python port (packages/plugin-hermes/tests/test_confirm_cases.py). who is the harness's channel (already read through the aliases) and sender; args are the model's; operation is the last one Overtable checked in the conversation; verification is the reference the plugin kept. reply is the relay's answer to the one call, \"network\" for a failed connection, or null when no call may be made. expect.said names the sentence (CONFIRM_SAY); expect.verification is what the plugin keeps after: a reference, null to forget, or \"keep\"; expect.request, when given, is the call's path and body.",
+ "cases": [
+  {
+   "name": "first call: a code is asked for the last operation checked, with the name as given",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "person": "Jonas Weber"
+   },
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_a1",
+     "until": "2026-12-06T10:10:00.000Z",
+     "say": "x"
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_a1",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "person": "Jonas Weber",
+      "what": {
+       "operation": "money.refund"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "no name: the person is the one whose account the sender is",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "files.read",
+   "verification": "pv_old",
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_new",
+     "until": "",
+     "say": ""
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_new",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "what": {
+       "operation": "files.read"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a name is made one line, with no angle brackets or hidden characters, at most 80 units",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "person": "  Jonas\n\u200bWeber <script> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_a1"
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_a1",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "person": "Jonas Weber script xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "what": {
+       "operation": "money.refund"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a name of spaces only is no name",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "person": " \t "
+   },
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_a1"
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_a1",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "what": {
+       "operation": "money.refund"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "the sender is trimmed as the relay trims it",
+   "who": {
+    "channel": "telegram",
+    "sender": " 48213377 "
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_a1"
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_a1",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "what": {
+       "operation": "money.refund"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a 404: identity checks are off, can't be confirmed here",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 404,
+    "body": {}
+   },
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "http_404"
+   }
+  },
+  {
+   "name": "a 429 is the relay's limit: cannot be done right now",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 429,
+    "body": {}
+   },
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "http_429"
+   }
+  },
+  {
+   "name": "a 401: the key, not the person",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 401,
+    "body": {}
+   },
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "http_401"
+   }
+  },
+  {
+   "name": "no answer",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": "network",
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "network"
+   }
+  },
+  {
+   "name": "a 200 with no reference is not a code that left",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "bad ref"
+    }
+   },
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "malformed"
+   }
+  },
+  {
+   "name": "no channel the check knows",
+   "who": {
+    "channel": null,
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": null,
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "no_channel"
+   }
+  },
+  {
+   "name": "no sender",
+   "who": {
+    "channel": "telegram",
+    "sender": null
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": null,
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "no_sender"
+   }
+  },
+  {
+   "name": "a sender the relay would refuse",
+   "who": {
+    "channel": "telegram",
+    "sender": "a<b"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": null,
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "no_sender"
+   }
+  },
+  {
+   "name": "nothing checked yet in this conversation",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "person": "Jonas Weber"
+   },
+   "operation": null,
+   "verification": null,
+   "reply": null,
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "no_operation"
+   }
+  },
+  {
+   "name": "a code read back is confirmed against the kept reference",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": " 123456 "
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 200,
+    "body": {
+     "confirmed": true,
+     "say": "x",
+     "until": "2026-12-06T11:00:00.000Z"
+    }
+   },
+   "expect": {
+    "said": "confirmed",
+    "verification": null,
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify/confirm",
+     "body": {
+      "verification": "pv_a1",
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "code": "123456"
+     }
+    }
+   }
+  },
+  {
+   "name": "a code given as a number",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": 123456
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 200,
+    "body": {
+     "confirmed": false
+    }
+   },
+   "expect": {
+    "said": "wrong",
+    "verification": "keep",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify/confirm",
+     "body": {
+      "verification": "pv_a1",
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "code": "123456"
+     }
+    }
+   }
+  },
+  {
+   "name": "a code longer than the relay reads is cut to 32",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "1111111111111111111111111111111111111111"
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 200,
+    "body": {
+     "confirmed": false
+    }
+   },
+   "expect": {
+    "said": "wrong",
+    "verification": "keep",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify/confirm",
+     "body": {
+      "verification": "pv_a1",
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "code": "11111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "name": "confirmed only on a literal true",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "123456"
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 200,
+    "body": {
+     "confirmed": "true"
+    }
+   },
+   "expect": {
+    "said": "wrong",
+    "verification": "keep",
+    "failure": null
+   }
+  },
+  {
+   "name": "a code with no request kept matches nothing, and nothing is sent",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "123456"
+   },
+   "operation": "money.refund",
+   "verification": null,
+   "reply": null,
+   "expect": {
+    "said": "wrong",
+    "verification": "keep",
+    "failure": "no_request"
+   }
+  },
+  {
+   "name": "a code against a 404",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "123456"
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 404,
+    "body": {}
+   },
+   "expect": {
+    "said": "cannot",
+    "verification": "keep",
+    "failure": "http_404"
+   }
+  },
+  {
+   "name": "a code with no answer",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "123456"
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": "network",
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "network"
+   }
+  },
+  {
+   "name": "arguments that are not an object are none",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": [
+    "Jonas"
+   ],
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 200,
+    "body": {
+     "verification": "pv_a1"
+    }
+   },
+   "expect": {
+    "said": "sent",
+    "verification": "pv_a1",
+    "failure": null,
+    "request": {
+     "path": "/v1/people/verify",
+     "body": {
+      "who": {
+       "channel": "telegram",
+       "sender": "48213377"
+      },
+      "what": {
+       "operation": "money.refund"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a 503 (busy): the same sentence as every other failure",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {},
+   "operation": "money.refund",
+   "verification": null,
+   "reply": {
+    "status": 503,
+    "body": {}
+   },
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "http_503"
+   }
+  },
+  {
+   "name": "a code against a 429: the same sentence",
+   "who": {
+    "channel": "telegram",
+    "sender": "48213377"
+   },
+   "args": {
+    "code": "123456"
+   },
+   "operation": null,
+   "verification": "pv_a1",
+   "reply": {
+    "status": 429,
+    "body": {}
+   },
+   "expect": {
+    "said": "unavailable",
+    "verification": "keep",
+    "failure": "http_429"
+   }
+  }
+ ]
+}

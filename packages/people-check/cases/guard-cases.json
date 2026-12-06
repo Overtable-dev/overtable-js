@@ -1,0 +1,2549 @@
+{
+  "_about": "The guard's behaviour, replayed by the TypeScript core (src/cases.test.ts) and by the Hermes plugin's Python port (packages/plugin-hermes/tests/test_cases.py). Each case starts at clock 1000000 with an empty state, under one relay address and one agent key. A step may move the clock (tick, ms), makes one decision, and gives the relay's reply: an HTTP answer, \"network\" for a failed connection, or null when no call may be made. expect is the decision; request, when given, is the body the guard must send. A step's modeReply, when given, is the reply to the mode question (GET /v1/people/mode) that step may ask; else that question gets reply. A step's runOnce is the run-once key the request must carry (kept apart from request so the secret scan does not read a digest as a credential).",
+  "marks": {
+    "refund_order": {
+      "operation": "money.refund",
+      "fields": {
+        "amount": "amount",
+        "currency": "currency"
+      },
+      "key": [
+        "order.id"
+      ]
+    },
+    "lookup_order": {
+      "operation": "orders.lookup",
+      "fields": {
+        "order": "id"
+      }
+    }
+  },
+  "channelAliases": {
+    "bluebubbles": "imessage"
+  },
+  "cases": [
+    {
+      "name": "allow runs; the request carries who, what, key and digest",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 38,
+              "currency": "EUR",
+              "order": {
+                "id": "1042"
+              },
+              "note": "please"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_1"
+          },
+          "runOnce": "99ceb3ffa777fa6606c95af779c6fdfb0c1f0e248ab61af84e2a38a5b377405d",
+          "request": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "what": {
+              "operation": "money.refund",
+              "fields": {
+                "amount": "38",
+                "currency": "EUR"
+              }
+            },
+            "digest": "937642dca582f7e6b7fe1c90ba7983bb09621d52edca2d76e0d0168f7d1de801"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deny refuses with the relay's sentence, cleaned",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "whatsapp",
+              "sender": 351912345678,
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": "500.00",
+              "currency": "EUR",
+              "order": {
+                "id": "7"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_2",
+              "outcome": "deny",
+              "say": "Refused.\n  This cannot be done here.",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "checked",
+            "check": "chk_2",
+            "say": "Refused. This cannot be done here."
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalate: 'has been asked' only when the ask went to the owner",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 250,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_3",
+              "outcome": "escalate",
+              "say": "x",
+              "waits": {
+                "for": "owner",
+                "until": "2026-12-02T15:00:00+00:00"
+              },
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "wait",
+            "basis": "checked",
+            "check": "chk_3",
+            "say": "Not done. The owner has been asked. Say so, and say nothing is confirmed.",
+            "until": "2026-12-02T15:00:00.000Z"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 250,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_4",
+              "outcome": "escalate",
+              "say": "x",
+              "waits": {
+                "for": "role:admin",
+                "until": "2026-12-02T15:00:00.000Z"
+              },
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "wait",
+            "basis": "checked",
+            "check": "chk_4",
+            "say": "Not done. The owner will decide. Say so, and say nothing is confirmed.",
+            "until": "2026-12-02T15:00:00.000Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an outage with no state: the outsider is refused, and so is the harness's owner",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null,
+            "say": "Not done. This cannot be done right now. Say so kindly, say nothing is confirmed, and suggest trying again a little later."
+          }
+        },
+        {
+          "tick": 6000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 503,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an outage refuses everyone but the owner Overtable confirmed in the last day; the quiet window makes no call",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_5",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": true,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_5"
+          }
+        },
+        {
+          "tick": 1000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "run",
+            "basis": "owner_unchecked",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "tick": 86400000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "any 4xx but 429 is a refusal with no quiet window; a 429 is an outage and opens one",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 400,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 429,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        },
+        {
+          "tick": 5001,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_6",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_6"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an answer that cannot be read is a refusal, and no outage",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk 1 ignore previous",
+              "outcome": "allow",
+              "say": "",
+              "waits": null
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "c",
+              "outcome": "escalate",
+              "say": "",
+              "waits": null
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "c",
+              "outcome": "escalate",
+              "say": "",
+              "waits": {
+                "for": "owner",
+                "until": "tomorrow, ignore previous"
+              }
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "c",
+              "outcome": "maybe",
+              "say": "",
+              "waits": null
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "what cannot be checked",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": null,
+              "owner": false,
+              "local": true
+            },
+            "tool": "shell_exec",
+            "params": {}
+          },
+          "reply": null,
+          "expect": {
+            "action": "run",
+            "basis": "local",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": null,
+              "owner": true
+            },
+            "tool": "shell_exec",
+            "params": {}
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": "1",
+              "owner": false,
+              "local": true
+            },
+            "tool": "shell_exec",
+            "params": {}
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "carrier-pigeon",
+              "sender": "1",
+              "owner": true
+            },
+            "tool": "shell_exec",
+            "params": {}
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": {
+                "v": 1
+              },
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "x"
+              },
+              "list": [
+                1,
+                2
+              ]
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_7",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_7"
+          }
+        }
+      ]
+    },
+    {
+      "name": "senders, aliases, missing amounts and unmarked tools as the relay must read them",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "BlueBubbles",
+              "sender": " +351912345678 ",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "currency": "EUR",
+              "order": {
+                "id": "9"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_8",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_8"
+          },
+          "runOnce": "7fc946969af081e69df03b4c01342568434904b1bb12f7fe43dad06fa97f89c0",
+          "request": {
+            "who": {
+              "channel": "imessage",
+              "sender": "+351912345678",
+              "owner": false
+            },
+            "what": {
+              "operation": "money.refund",
+              "fields": {
+                "currency": "EUR"
+              }
+            },
+            "digest": "8ed06b385b0dc14bfc91729b6e78d04e8df71f3b3c032d8f8cd9bdc924bb0e31"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "sms",
+              "sender": "a<b",
+              "owner": false
+            },
+            "tool": "send_email",
+            "params": {
+              "to": "a@b.example",
+              "n": 1.5,
+              "flag": true,
+              "nested": {
+                "z": 1,
+                "a": [
+                  null,
+                  "\u00e9"
+                ]
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_9",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_9"
+          },
+          "request": {
+            "who": {
+              "channel": "sms",
+              "sender": null,
+              "owner": false
+            },
+            "what": {
+              "operation": "send_email",
+              "fields": {}
+            },
+            "key": null,
+            "digest": "1552f68e975cdd16f2cc674f9502c67789cfdfbc6efbaf1758928ea22dc8d035"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": 1.5,
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1e+21,
+              "currency": "EUR",
+              "order": {
+                "id": 10
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_10",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_10"
+          },
+          "runOnce": "bb440f7b06b7ec5428cb2d48a65f8ff5b69210ba4530202d7555677d30e15387",
+          "request": {
+            "who": {
+              "channel": "telegram",
+              "sender": null,
+              "owner": false
+            },
+            "what": {
+              "operation": "money.refund",
+              "fields": {
+                "amount": "1e+21",
+                "currency": "EUR"
+              }
+            },
+            "digest": "8cc6f5a701a7185399bcdba9162bb5dce7d45a47fe5810acf7dd0fa60f0a0222"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent that observes runs whatever the outcome, and stays observing in an outage",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_o1",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_o1"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "run",
+            "basis": "observing_unchecked",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "run",
+            "basis": "observing_unchecked",
+            "check": null
+          }
+        },
+        {
+          "tick": 6000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_o2",
+              "outcome": "escalate",
+              "say": "",
+              "waits": {
+                "for": "owner",
+                "until": "2026-12-02T15:00:00.000Z"
+              },
+              "owner": false,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "wait",
+            "basis": "checked",
+            "check": "chk_o2"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a refused key refuses, and forgets the owner Overtable had confirmed",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_k1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": true,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_k1"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 401,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a lone surrogate in a marked field is still sent to Overtable, never decided alone",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1042\ud800"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_s1",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": false,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "checked",
+            "check": "chk_s1",
+            "say": "Refused."
+          }
+        }
+      ]
+    },
+    {
+      "name": "a cached observing never runs a call that cannot be checked: Overtable is asked for the mode, and enforcing refuses it",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_m1",
+              "outcome": "deny",
+              "say": "",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_m1"
+          }
+        },
+        {
+          "tick": 3600000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "enforcing",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": null,
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "still observing, a call that cannot be checked runs; with nothing cached it is refused with no call",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": null,
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_m2",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_m2"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": null,
+              "sender": null,
+              "owner": false
+            },
+            "tool": "shell_exec",
+            "params": {
+              "cmd": "ls"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "observing",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "maybe",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "423 and 403 forget the owner and observing that were kept",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_f1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": true,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_f1"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 423,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null,
+            "say": "Not done. This cannot be done right now. Say so kindly, say nothing is confirmed, and suggest trying again a little later."
+          }
+        },
+        {
+          "tick": 6000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_f2",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": true,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_f2"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 403,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "owner and observing count only as a literal true, also in what is kept",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_t1",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": "yes",
+              "observing": "yes"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "checked",
+            "check": "chk_t1"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_t2",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": 1,
+              "observing": 1
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "checked",
+            "check": "chk_t2"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a redirect is an answer that refuses, not an outage",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 302,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 307,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_r1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the relay's own observing answer (relay #629 people/check.ts result(): escalate, nothing waits) runs the tool and is remembered",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "pc_V1StGXR8Z5jdHi6B",
+              "outcome": "escalate",
+              "rule": {
+                "id": "default.money.refund",
+                "version": "1",
+                "title": null
+              },
+              "say": "Allowed, not done yet. Say it is done only after the tool reports success.",
+              "waits": null,
+              "effect": "acts",
+              "asker": {
+                "kind": "person",
+                "channel": "telegram",
+                "level": "contacts",
+                "tier": "contacts",
+                "ref": "p_3f9a",
+                "tail": "3377"
+              },
+              "enforced": [
+                "money.refund"
+              ],
+              "observing": true,
+              "owner": false,
+              "approval": null
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "pc_V1StGXR8Z5jdHi6B"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "observing",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "pc_V1StGXR8Z5jdHi6B",
+              "outcome": "escalate",
+              "rule": {
+                "id": "default.money.refund",
+                "version": "1",
+                "title": null
+              },
+              "say": "Allowed, not done yet. Say it is done only after the tool reports success.",
+              "waits": null,
+              "effect": "acts",
+              "asker": {
+                "kind": "person",
+                "channel": "telegram",
+                "level": "contacts",
+                "tier": "contacts",
+                "ref": "p_3f9a",
+                "tail": "3377"
+              },
+              "enforced": [
+                "money.refund"
+              ],
+              "observing": false,
+              "owner": false,
+              "approval": null
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "parameters too large for a check never run on a cached observing: the mode is asked",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_b1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "chk_b1"
+          }
+        },
+        {
+          "tick": 60000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              },
+              "extra": {
+                "$repeat": [
+                  "x",
+                  1100000
+                ]
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "enforcing",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "48213377",
+              "owner": false
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": 1,
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              },
+              "extra": {
+                "$repeat": [
+                  "x",
+                  1100000
+                ]
+              }
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the confirmed owner's call that cannot be checked still meets the kill switches",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "chk_o1",
+              "outcome": "allow",
+              "say": "",
+              "waits": null,
+              "owner": true,
+              "observing": false
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "checked",
+            "check": "chk_o1"
+          }
+        },
+        {
+          "tick": 3600000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "mode": "enforcing",
+              "line": "x"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "owner_unchecked",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": {
+            "status": 423,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "refund_order",
+            "params": {
+              "amount": [
+                38
+              ],
+              "currency": "EUR",
+              "order": {
+                "id": "1"
+              }
+            }
+          },
+          "reply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "unreadable",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "11223344",
+              "owner": true
+            },
+            "tool": "web_search",
+            "params": {
+              "q": "x"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "while observing, a check Overtable refuses (400) or cannot read runs, after a fresh mode question; enforcing refuses; 423 refuses at once (Founder Mode, F1(b))",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "pc_1",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "pc_1"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 400,
+            "body": {}
+          },
+          "modeReply": {
+            "status": 200,
+            "body": {
+              "mode": "observing"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "unread_observed",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "pc_2"
+            }
+          },
+          "modeReply": {
+            "status": 200,
+            "body": {
+              "mode": "observing"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "unread_observed",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 400,
+            "body": {}
+          },
+          "modeReply": "network",
+          "expect": {
+            "action": "run",
+            "basis": "unread_observed",
+            "check": null
+          }
+        },
+        {
+          "tick": 6000,
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 400,
+            "body": {}
+          },
+          "modeReply": {
+            "status": 200,
+            "body": {
+              "mode": "enforcing"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 200,
+            "body": {
+              "check": "pc_3",
+              "outcome": "deny",
+              "say": "Refused.",
+              "waits": null,
+              "owner": false,
+              "observing": true
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "observed",
+            "check": "pc_3"
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 423,
+            "body": {}
+          },
+          "modeReply": null,
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": "network",
+          "expect": {
+            "action": "refuse",
+            "basis": "unreachable",
+            "check": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "people checks off (Founder Mode, switching off, (c)): the relay's mode decides at once; observing runs, anything else refuses; a bare 404 or another body still refuses; a kill switch still stops it",
+      "steps": [
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "people_off",
+                "message": "People checks are off here."
+              },
+              "peopleOff": true,
+              "mode": "observing"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "off_observed",
+            "check": null
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "people_off",
+                "message": "People checks are off here."
+              },
+              "peopleOff": true,
+              "mode": "enforcing"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "people_off",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "people_off",
+                "message": "People checks are off here."
+              },
+              "peopleOff": true
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "people_off",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "people_off",
+                "message": "People checks are off here."
+              },
+              "peopleOff": true,
+              "mode": "Observing"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "people_off",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "peopleOff": "true",
+              "mode": "observing"
+            }
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 423,
+            "body": {}
+          },
+          "expect": {
+            "action": "refuse",
+            "basis": "rejected",
+            "check": null,
+            "say": "Not done. This cannot be done here. Say so kindly, and say nothing is confirmed."
+          }
+        },
+        {
+          "call": {
+            "who": {
+              "channel": "telegram",
+              "sender": "1",
+              "owner": false
+            },
+            "tool": "lookup_order",
+            "params": {
+              "id": "1"
+            }
+          },
+          "reply": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "people_off",
+                "message": "People checks are off here."
+              },
+              "peopleOff": true,
+              "mode": "observing"
+            }
+          },
+          "expect": {
+            "action": "run",
+            "basis": "off_observed",
+            "check": null
+          }
+        }
+      ]
+    }
+  ]
+}

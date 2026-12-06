@@ -10,6 +10,5 @@ export default defineConfig({
   },
   test: {
     fileParallelism: false,
-    env: { OVERTABLE_PASSKEYS: process.env.OVERTABLE_PASSKEYS ?? "on" },
   },
 });

@@ -1,0 +1,11 @@
+{
+  "_source": "An Update as the Telegram Bot API documents it (https://core.telegram.org/bots/api#update, #message, #user, #chat), which n8n's Telegram Trigger passes on as the item. Made-up ids and name: no real account.",
+  "update_id": 900000001,
+  "message": {
+    "message_id": 41,
+    "from": { "id": 48213377, "is_bot": false, "first_name": "Test", "language_code": "en" },
+    "chat": { "id": 48213377, "first_name": "Test", "type": "private" },
+    "date": 1764676800,
+    "text": "/cancel 1042"
+  }
+}

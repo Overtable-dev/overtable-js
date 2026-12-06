@@ -1,0 +1,155 @@
+{
+  "name": "Cancel an order, checked by Overtable",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ]
+      },
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "telegram",
+        "sender": "={{ $json.message.from.id }}",
+        "senderIsOwner": false,
+        "operation": "orders.cancel",
+        "input": "={{ { order: $json.message.text.replace('/cancel', '').trim() } }}",
+        "fields": {
+          "field": [
+            {
+              "name": "order",
+              "path": "order"
+            }
+          ]
+        },
+        "key": "order"
+      },
+      "name": "Overtable",
+      "type": "@overtable/n8n-nodes-overtable.overtable",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "overtable-action-run",
+              "leftValue": "={{ $json.overtable.action }}",
+              "rightValue": "run",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Only if checked: run",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -160
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Cancel the order",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -160
+      ],
+      "notes": "Build the action from {{ $json.overtable.input }}, never from the trigger item."
+    },
+    {
+      "parameters": {},
+      "name": "Say it cannot be done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Say the owner was asked",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        480,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Overtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Overtable": {
+      "main": [
+        [
+          {
+            "node": "Only if checked: run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Say it cannot be done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Say the owner was asked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only if checked: run": {
+      "main": [
+        [
+          {
+            "node": "Cancel the order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

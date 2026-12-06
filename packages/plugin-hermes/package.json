@@ -1,0 +1,17 @@
+{
+  "name": "@overtable/hermes-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Overtable for Hermes: a Python plugin (overtable/) that checks with Overtable at pre_tool_call before a tool runs for someone who is not the owner. Its tests run with python3 from vitest.",
+  "type": "module",
+  "files": [
+    "overtable"
+  ],
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.9"
+  },
+  "license": "Apache-2.0"
+}

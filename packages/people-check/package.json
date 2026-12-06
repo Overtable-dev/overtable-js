@@ -1,0 +1,33 @@
+{
+  "name": "@overtable/people-check",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The check a harness plugin makes before a tool runs for someone who is not the agent's owner: build the request, call Overtable, turn the answer into run, refuse or wait. No harness inside.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  },
+  "license": "Apache-2.0"
+}

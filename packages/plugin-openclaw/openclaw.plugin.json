@@ -1,0 +1,20 @@
+{
+  "id": "overtable",
+  "name": "Overtable",
+  "description": "Before a tool runs for someone who is not the owner, checks with Overtable who may ask for what. The rules are the owner's, in Overtable; the model never decides.",
+  "categories": [
+    "other"
+  ],
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "description": "All optional: url (Overtable's address, default https://app.overtable.dev), marksFile (default ~/.overtable/tools.json), channelAliases, localDevices (paired device ids that are the owner's own terminal), timeoutMs (500 to 10000). Any object is accepted here; the plugin itself refuses bad settings by blocking every request that is not local, so a typo never leaves tools unchecked."
+  },
+  "contracts": {
+    "tools": [
+      "confirm_identity"
+    ]
+  }
+}

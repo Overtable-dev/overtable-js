@@ -31,9 +31,40 @@ const EN = {
   unreachable: "Overtable does not answer at {url} ({why}). The setup is written; run connect again once it is reachable.",
   badAnswer: "Unexpected answer from {url} (code {status}).",
   badHermesProfile: "The Hermes profile name \"{name}\" is not valid.",
+  // The check for requests from people (OpenClaw and Hermes): src/connect/people.ts.
+  /** Founder Mode's words (people-launch, F10 follow-up): connect with a key for a plugin ends here. */
+  pluginKeyDone: "The check is installed with your plugin key. Your agent is {mode}.",
+  pluginKeySignIn: "Optional: for Overtable's own tools in your assistant too, sign in once at {url}.",
+  checkNoKey: "To check requests from people, Overtable needs a key for this agent: on its page in Overtable, press Make a key for a plugin, set OVERTABLE_AGENT_KEY to it and run connect again.",
+  checkNoPlugin: "The Overtable plugin for {harness} is not on this machine, so requests from people are not checked yet.",
+  checkWillInstall: "I will add Overtable's check for requests from people to {harness}. Its files go in {path}.",
+  checkNotOpen: "Overtable does not check requests from people on this account. Nothing else was installed; your agent works as before.",
+  checkKeyRefused: "Overtable refused this agent's key. Nothing else was installed; your agent works as before.",
+  checkBadAnswer: "Overtable gave an answer I cannot read (code {status}). Nothing else was installed; your agent works as before.",
+  checkUnreachable: "Overtable does not answer at {url}. Nothing else was installed; run connect again once it answers.",
+  checkTest: "Test check, a stranger asking for {operation}: {result}.",
+  checkWouldRun: "it would run",
+  checkWouldRefuse: "it would be refused",
+  checkWouldWait: "it would wait for your approval",
+  checkMarks: "Say which tool is which operation in {path}.",
+  checkStarter: "{count} starter rules are in {path}. Your agent observes, so nothing is blocked: the audit trail shows what each rule would have done. Read them, then send them from {home} with OVERTABLE_TOKEN set to a console token: npx overtable push",
+  checkStarterEnforcing: "{count} starter rules are in {path}. Your agent already enforces: once pushed, they decide, and a request no rule answers waits for your approval. Read them, then send them from {home} with OVERTABLE_TOKEN set to a console token: npx overtable push",
+  checkStarterKept: "Your rules in {path} are yours: I left them as they are.",
+  checkByHand: "Then run: {command}",
+  checkInstallFailed: "The plugin could not be installed. Run it by hand: {command}",
+  checkLoaded: "{harness} has the Overtable plugin.",
+  checkNotLoaded: "{harness} does not list the Overtable plugin yet. Check with: openclaw plugins inspect overtable",
+  checkCopied: "The plugin is in {path}.",
+  checkHermesThreads: "In Hermes, set thread_sessions_per_user: true and keep group_sessions_per_user: true, so each person in a group is told apart.",
+  checkRestart: "Restart {harness} so the check starts.",
+  checkObserving: "{line} When your marks and rules look right, turn them on with: npx overtable enforce",
+  checkEnforcing: "{line}",
+  checkHttps: "The Overtable address must start with https:// (http only on this machine), with no name or password in it. Nothing was sent.",
+  enforcedAt: "Overtable at {url}, for the agent whose key the plugin uses:",
 } as const;
 
-const FR: Record<keyof typeof EN, string> = {
+/** French for the words that have it; English is the reference, and stands in for the rest. */
+const FR: Partial<Record<keyof typeof EN, string>> = {
   usage: "Usage : overtable connect [--harness claude-code|codex|openclaw|hermes] [--dry-run] [--yes]",
   badHarness: "Assistant inconnu : \"{name}\". Choisissez parmi : {list}.",
   noHarness: "Je n'ai pas trouvé quel assistant vous utilisez. Relancez avec --harness {list}.",
@@ -79,6 +110,6 @@ export function connectLang(env: NodeJS.ProcessEnv): ConnectLang {
 }
 
 export function say(lang: ConnectLang, key: ConnectKey, vars: Record<string, string | number> = {}): string {
-  const text = (lang === "fr" ? FR : EN)[key];
+  const text = (lang === "fr" ? FR[key] : undefined) ?? EN[key];
   return text.replace(/\{(\w+)\}/g, (_m, name: string) => String(vars[name] ?? ""));
 }

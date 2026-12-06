@@ -1,0 +1,17 @@
+{
+  "_source": "A tool-calls server message as https://docs.vapi.ai/tools/custom-tools documents it (message.timestamp, type, toolCallList with id, type, function.name and function.arguments, toolWithToolCallList, artifact, call with id, orgId, type, assistant). The documented call shows no customer and no phone number. Made-up ids; two tool calls to show one answer per call.",
+  "message": {
+    "timestamp": 1764676805000,
+    "type": "tool-calls",
+    "toolCallList": [
+      { "id": "toolu_fixture_move", "type": "function", "function": { "name": "move_appointment", "arguments": { "appointment": "A-2041", "to": "2026-12-03T14:00" } } },
+      { "id": "toolu_fixture_scan", "type": "function", "function": { "name": "read_scan_result", "arguments": { "appointment": "A-2041" } } }
+    ],
+    "toolWithToolCallList": [
+      { "type": "function", "name": "move_appointment", "toolCall": { "id": "toolu_fixture_move", "type": "function", "function": { "name": "move_appointment", "arguments": { "appointment": "A-2041", "to": "2026-12-03T14:00" } } } },
+      { "type": "function", "name": "read_scan_result", "toolCall": { "id": "toolu_fixture_scan", "type": "function", "function": { "name": "read_scan_result", "arguments": { "appointment": "A-2041" } } } }
+    ],
+    "artifact": { "messages": [] },
+    "call": { "id": "call-fixture-uuid", "orgId": "org-fixture-uuid", "type": "webCall", "assistant": {} }
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "$comment": "The npm packages built from this repository (docs/publishing.md). Names, licence, repository and the docs address the READMEs link to ({{docs}}) are the owner's to change here, and only here: scripts/publish/build.mjs writes every published package.json from this file. Order is the publication order: a package comes after the ones it depends on.",
+  "$comment": "The npm packages built from this repository (docs/publishing.md). Names, licence, repository and the docs address the READMEs link to ({{docs}}) are the owner's to change here, and only here: scripts/publish/build.mjs writes every published package.json from this file. Order is the publication order: a package comes after the ones it depends on and the ones it carries. `version` is the version a package was last published at, or will be at its next release: a package's own `version` wins over the top-level one. `stage: \"workspace\"` ships the workspace's own build and its own `files` (a plugin, a Python folder, an n8n node) instead of an esbuild bundle of `entries`. `carries` copies a staged package into another one (the CLI ships the two plugins it installs). `quickstart: false` marks a package whose README has no command to run on its own: it is installed by `npx overtable connect`, or runs inside a harness.",
   "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": "https://github.com/Overtable-dev/overtable-js",
@@ -45,13 +45,68 @@
       "dependencies": ["@modelcontextprotocol/sdk", "express", "zod"]
     },
     {
+      "workspace": "people-check",
+      "name": "@overtable/people-check",
+      "version": "0.1.0",
+      "stage": "workspace",
+      "quickstart": false,
+      "description": "The check a harness plugin makes before a tool runs for someone who is not the agent's owner: build the request, call Overtable, turn the answer into run, refuse or wait.",
+      "keywords": ["overtable", "ai-agents", "authorization", "plugin"],
+      "dependencies": [],
+      "assets": ["cases"]
+    },
+    {
+      "workspace": "plugin-openclaw",
+      "name": "@overtable/openclaw-plugin",
+      "version": "0.1.0",
+      "stage": "workspace",
+      "quickstart": false,
+      "description": "Overtable for OpenClaw: before a tool runs for someone who is not the owner, the plugin checks with Overtable at the before_tool_call hook. The model never decides.",
+      "keywords": ["overtable", "openclaw", "plugin", "ai-agents", "authorization"],
+      "dependencies": []
+    },
+    {
+      "workspace": "plugin-hermes",
+      "name": "@overtable/hermes-plugin",
+      "version": "0.1.0",
+      "stage": "workspace",
+      "quickstart": false,
+      "description": "Overtable for Hermes: a Python plugin that checks with Overtable at pre_tool_call before a tool runs for someone who is not the owner. The model never decides.",
+      "keywords": ["overtable", "hermes", "plugin", "ai-agents", "authorization"],
+      "dependencies": []
+    },
+    {
       "workspace": "cli",
       "name": "overtable",
-      "description": "The Overtable command line: connect your assistant (npx overtable connect), manage a bot, its contacts and its rules.",
-      "keywords": ["overtable", "cli", "mcp", "claude-code", "codex", "ai-agents"],
+      "description": "The Overtable command line: connect your assistant (npx overtable connect), manage a bot, its contacts and its rules, and install the people check in OpenClaw or Hermes.",
+      "keywords": ["overtable", "cli", "mcp", "claude-code", "codex", "openclaw", "hermes", "ai-agents"],
       "entries": { ".": "src/index.ts" },
       "bin": { "overtable": "src/bin.ts" },
-      "dependencies": ["http-proxy-agent", "https-proxy-agent", "socks-proxy-agent"]
+      "dependencies": ["http-proxy-agent", "https-proxy-agent", "socks-proxy-agent"],
+      "version": "0.3.0",
+      "assets": ["plugins"],
+      "carries": { "plugins/openclaw": "plugin-openclaw", "plugins/hermes": "plugin-hermes/overtable" }
+    },
+    {
+      "workspace": "n8n-nodes-overtable",
+      "name": "@overtable/n8n-nodes-overtable",
+      "version": "0.1.0",
+      "stage": "workspace",
+      "quickstart": false,
+      "description": "Overtable for n8n: a node in front of an action checks with Overtable who asks and what, then routes the item to Run, Refused or Waits. Self-hosted n8n.",
+      "keywords": ["n8n-community-node-package", "n8n", "overtable", "ai-agents", "authorization"],
+      "dependencies": [],
+      "assets": ["examples"]
+    },
+    {
+      "workspace": "voice-recipes",
+      "name": "@overtable/voice-recipes",
+      "version": "0.1.0",
+      "stage": "workspace",
+      "quickstart": false,
+      "description": "Overtable for voice agents: small servers that check a caller's request with Overtable before a Retell function or a Vapi tool runs.",
+      "keywords": ["overtable", "retell", "vapi", "voice", "ai-agents", "authorization"],
+      "dependencies": []
     }
   ]
 }

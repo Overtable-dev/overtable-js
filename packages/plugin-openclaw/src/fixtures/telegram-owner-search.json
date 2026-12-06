@@ -1,0 +1,5 @@
+{
+  "_source": "openclaw/openclaw@28c88d31a8f780d372e82c199bec84ca2122f867 src/agents/agent-tools.before-tool-call.policy.ts buildToolContext; written from the source, not captured from a live Gateway",
+  "event": { "toolName": "web_search", "params": { "query": "train times Lisbon Porto" }, "runId": "run_7f2", "toolCallId": "call_02" },
+  "ctx": { "toolName": "web_search", "agentId": "main", "sessionKey": "agent:main:telegram:direct:11223344", "sessionId": "sess_a2", "runId": "run_7f2", "toolCallId": "call_02", "requester": { "channel": "telegram", "accountId": "default", "senderId": "11223344", "senderIsOwner": true }, "trigger": "user" }
+}
