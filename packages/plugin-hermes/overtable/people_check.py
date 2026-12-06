@@ -1,4 +1,4 @@
-"""The guard of @overtable/people-check, ported to Python with the standard library only.
+"""The guard of Overtable's people check (its TypeScript core), ported to Python with the standard library only.
 
 Hermes plugins are Python, so the Hermes plugin cannot import the TypeScript core
 (packages/people-check). This file is that core's port, line for line in behaviour: the same request
@@ -928,7 +928,7 @@ class Guard:
         # Hermes runs tool calls in parallel threads: the state's read, change and write are one step.
         self._state_lock = threading.Lock()
 
-    # What counts as an answer: the owner's decision of 2 December (README of @overtable/people-check).
+    # What counts as an answer: the owner's decision of 2 December (README of the TypeScript people check).
     def _load(self) -> dict:
         try:
             return read_state(self.state_store.load(), self._bind)

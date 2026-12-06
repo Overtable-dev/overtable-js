@@ -52,7 +52,7 @@ npx overtable connect --harness openclaw   # or --harness hermes
 npx overtable enforce               # later: the agent's rules decide
 ```
 
-`connect` registers the agent (a new agent starts observing: nothing is blocked, Overtable records what would have happened), writes the key to `~/.overtable/agent-key` (readable by you only), leaves eight starter rules and the marks file if there are none, and installs the plugin this package ships: `@overtable/openclaw-plugin` through `openclaw plugins install`, or `@overtable/hermes-plugin` copied to `~/.hermes/plugins/overtable`. If Overtable does not check people on this account, or refuses the key, nothing is installed. `enforce` switches the agent from observing to enforcing.
+`connect` registers the agent (a new agent starts observing: nothing is blocked, Overtable records what would have happened), writes the key to `~/.overtable/agent-key` (readable by you only), leaves eight starter rules and the marks file if there are none, and installs the plugin that ships inside this package: the OpenClaw plugin (`plugins/openclaw`) through `openclaw plugins install`, or the Hermes plugin (`plugins/hermes`) copied to `~/.hermes/plugins/overtable`. Nothing else is fetched. If Overtable does not check people on this account, or refuses the key, nothing is installed. `enforce` switches the agent from observing to enforcing.
 
 ## Your rules as code
 

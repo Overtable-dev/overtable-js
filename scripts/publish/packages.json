@@ -1,5 +1,5 @@
 {
-  "$comment": "The npm packages built from this repository (docs/publishing.md). Names, licence, repository and the docs address the READMEs link to ({{docs}}) are the owner's to change here, and only here: scripts/publish/build.mjs writes every published package.json from this file. Order is the publication order: a package comes after the ones it depends on and the ones it carries. `version` is the version a package was last published at, or will be at its next release: a package's own `version` wins over the top-level one. `stage: \"workspace\"` ships the workspace's own build and its own `files` (a plugin, a Python folder, an n8n node) instead of an esbuild bundle of `entries`. `carries` copies a staged package into another one (the CLI ships the two plugins it installs). `quickstart: false` marks a package whose README has no command to run on its own: it is installed by `npx overtable connect`, or runs inside a harness.",
+  "$comment": "The npm packages built from this repository (docs/publishing.md). Names, licence, repository and the docs address the READMEs link to ({{docs}}) are the owner's to change here, and only here: scripts/publish/build.mjs writes every published package.json from this file. Order is the publication order: a package comes after the ones it depends on and the ones it carries. `version` is the version a package was last published at, or will be at its next release: a package's own `version` wins over the top-level one. `stage: \"workspace\"` ships the workspace's own build and its own `files` (a plugin, a Python folder, an n8n node) instead of an esbuild bundle of `entries`. `carries` copies a staged package into another one (the CLI ships the two plugins it installs). `released: false` marks a package that is not on npm yet: the weekly registry check skips it, and nothing else changes (it is still built, tested and copied). `quickstart: false` marks a package whose README has no command to run on its own: it is installed by `npx overtable connect`, or runs inside a harness.",
   "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": "https://github.com/Overtable-dev/overtable-js",
@@ -46,6 +46,7 @@
     },
     {
       "workspace": "people-check",
+      "released": false,
       "name": "@overtable/people-check",
       "version": "0.1.0",
       "stage": "workspace",
@@ -57,6 +58,7 @@
     },
     {
       "workspace": "plugin-openclaw",
+      "released": false,
       "name": "@overtable/openclaw-plugin",
       "version": "0.1.0",
       "stage": "workspace",
@@ -67,6 +69,7 @@
     },
     {
       "workspace": "plugin-hermes",
+      "released": false,
       "name": "@overtable/hermes-plugin",
       "version": "0.1.0",
       "stage": "workspace",
@@ -89,6 +92,7 @@
     },
     {
       "workspace": "n8n-nodes-overtable",
+      "released": false,
       "name": "@overtable/n8n-nodes-overtable",
       "version": "0.1.0",
       "stage": "workspace",
@@ -100,6 +104,7 @@
     },
     {
       "workspace": "voice-recipes",
+      "released": false,
       "name": "@overtable/voice-recipes",
       "version": "0.1.0",
       "stage": "workspace",
