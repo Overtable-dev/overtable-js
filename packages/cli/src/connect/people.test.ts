@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { run } from "../run.js";
 import type { HttpRequest, Transport } from "../transport.js";
 import type { ConnectHooks } from "./index.js";
-import { PEOPLE_CHECK_PATH, PEOPLE_ENFORCE_PATH, PEOPLE_MODE_PATH, PEOPLE_PLUGIN_PATH, TEST_OPERATION, cliPackageRoot, defaultPluginSource, type PeopleHarness } from "./people.js";
+import { OPENCLAW_APPROVED_SURFACE, PEOPLE_CHECK_PATH, PEOPLE_ENFORCE_PATH, PEOPLE_MODE_PATH, PEOPLE_PLUGIN_PATH, TEST_OPERATION, cliPackageRoot, defaultPluginSource, openclawRecordedSurface, openclawSurface, openclawSurfaceApproved, type PeopleHarness } from "./people.js";
 import { starterOperationsModule, starterRulesYaml } from "./starter.js";
 
 /**
@@ -28,7 +28,8 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "ot-people-"));
   plugins = mkdtempSync(join(tmpdir(), "ot-plugins-"));
   mkdirSync(join(plugins, "openclaw", "dist"), { recursive: true });
-  writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), "{}");
+  // The manifest as the plugin ships it: what OpenClaw asks consent for is the one tool confirm_identity.
+  writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), JSON.stringify({ id: "overtable", name: "Overtable", configSchema: { type: "object" }, contracts: { tools: ["confirm_identity"] } }));
   writeFileSync(join(plugins, "openclaw", "dist", "index.js"), "export default {};");
   mkdirSync(join(plugins, "hermes", "__pycache__"), { recursive: true });
   for (const f of ["plugin.yaml", "__init__.py", "people_check.py"]) writeFileSync(join(plugins, "hermes", f), `# ${f}\n`);
@@ -81,13 +82,23 @@ function relay(r: Relay = {}): { transport: Transport; calls: HttpRequest[] } {
   return { transport, calls };
 }
 
-function hooks(o: { bins?: string[]; status?: (cmd: string, args: string[]) => number } = {}) {
+/** OpenClaw 2026.12.3's `plugins inspect overtable --json` after the install, trimmed to what connect reads. */
+function inspected(accepted: Record<string, string[]> = { tools: ["confirm_identity"], contracts: ["tools: confirm_identity"] }): string {
+  const empty = { channels: [], providers: [], hooks: [], mcpServers: [], cliCommands: [], cliBackends: [], skills: [], dangerousConfigFlags: [] };
+  return JSON.stringify({ plugin: { id: "overtable", contracts: { tools: ["confirm_identity"] } }, capabilityMode: "none", install: { acceptedSurface: { ...empty, ...accepted } } });
+}
+
+function hooks(o: { bins?: string[]; status?: (cmd: string, args: string[]) => number; inspect?: { status: number; stdout: string } } = {}) {
   const ran: string[] = [];
   const h: ConnectHooks = {
     which: (c) => ((o.bins ?? ["openclaw", "hermes"]).includes(c) ? `/usr/bin/${c}` : undefined),
     exec: (c, args) => {
       ran.push(`${c} ${args.join(" ")}`);
       return o.status?.(c, args) ?? 0;
+    },
+    capture: (c, args) => {
+      ran.push(`${c} ${args.join(" ")}`);
+      return o.inspect ?? { status: 0, stdout: inspected() };
     },
     pluginSource: (h: PeopleHarness) => join(plugins, h),
   };
@@ -154,9 +165,9 @@ describe("connect: OpenClaw, the check for requests from people", () => {
     expect(readFileSync(ot("overtable/operations.mjs"), "utf8")).toBe(starterOperationsModule());
     expect(res.out).toContain(`8 starter rules are in ${ot("overtable/rules.yaml")}. Your agent observes, so nothing is blocked: the audit trail shows what each rule would have done. Read them, then send them from ${join(home, ".overtable")} with OVERTABLE_TOKEN set to a console token: npx overtable push`);
     expect(k.ran).toEqual([
-      `openclaw plugins install ${join(plugins, "openclaw")} --force`,
+      `openclaw plugins install ${join(plugins, "openclaw")} --force --accept-capabilities`,
+      "openclaw plugins inspect overtable --json",
       `openclaw config set plugins.entries.overtable.config.url ${RELAY}`,
-      "openclaw plugins inspect overtable",
     ]);
     expect(res.out).toContain("OpenClaw has the Overtable plugin.");
     // The one line: observing, and how to turn the rules on.
@@ -227,13 +238,13 @@ describe("connect: OpenClaw, the check for requests from people", () => {
 
   it("without OpenClaw on PATH, prints the command to run instead", async () => {
     const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: hooks({ bins: [] }).h });
-    expect(res.out).toContain(`Then run: openclaw plugins install ${join(plugins, "openclaw")} --force`);
+    expect(res.out).toContain(`Then run: openclaw plugins install ${join(plugins, "openclaw")} --force --accept-capabilities`);
   });
 
   it("an install that fails stops with the command to run by hand", async () => {
     const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: hooks({ status: (_c, a) => (a[1] === "install" ? 1 : 0) }).h });
     expect(res.code).toBe(1);
-    expect(res.err).toContain("The plugin could not be installed. Run it by hand: openclaw plugins install");
+    expect(res.err).toContain(`The plugin could not be installed. Run it by hand: openclaw plugins install ${join(plugins, "openclaw")} --force --accept-capabilities`);
   });
 });
 
@@ -440,5 +451,130 @@ describe("connect: where the plugins are, in this repository and in the publishe
 
   it("in this repository, the CLI's folder is packages/cli", () => {
     expect(cliPackageRoot()).toBe(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
+  });
+});
+
+describe("connect: OpenClaw's approval of the plugin (capability consent)", () => {
+  const LINE = "and approve the plugin in OpenClaw for you: it adds one tool, confirm_identity, and asks for nothing else.";
+
+  it("the plugin as it ships declares exactly the approved surface: the one tool confirm_identity", () => {
+    const shipped = join(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))), "plugin-openclaw");
+    expect(openclawSurface(shipped)).toEqual([...OPENCLAW_APPROVED_SURFACE]);
+    expect(openclawSurfaceApproved(openclawSurface(shipped))).toBe(true);
+  });
+
+  it("says so before anything is written, and approves it with --accept-capabilities", async () => {
+    const dry = await cli(["connect", "--harness", "openclaw", "--dry-run"]);
+    expect(dry.out).toContain(`I will add Overtable's check for requests from people to OpenClaw ${LINE}`);
+    const k = hooks();
+    const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: k.h });
+    expect(res.code).toBe(0);
+    expect(k.ran[0]).toBe(`openclaw plugins install ${join(plugins, "openclaw")} --force --accept-capabilities`);
+  });
+
+  it("a plugin that declares more is listed, never approved by --yes, and not installed", async () => {
+    writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), JSON.stringify({ id: "overtable", contracts: { tools: ["confirm_identity", "send_money"] }, channels: ["sms"] }));
+    expect(openclawSurfaceApproved(openclawSurface(join(plugins, "openclaw")))).toBe(false);
+    const k = hooks();
+    const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: k.h });
+    expect(res.out).not.toContain(LINE);
+    expect(res.out).toContain("This Overtable plugin asks OpenClaw for more than the one tool confirm_identity: channels: sms, tools: confirm_identity, tools: send_money. I will not approve that for you.");
+    expect(res.out).toContain(`Not approved: nothing was set up. Overtable did not register this agent, no file was written and the plugin was not installed. To review it in OpenClaw yourself, run: openclaw plugins install ${join(plugins, "openclaw")} --force`);
+    expect(k.ran.filter((c) => c.includes("plugins install"))).toEqual([]);
+    expect(`${res.out}\n${res.err}`).not.toContain("--accept-capabilities");
+  });
+
+  it("a plugin that declares more is approved only when the person answers yes to its own question", async () => {
+    writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), JSON.stringify({ id: "overtable", contracts: { tools: ["confirm_identity", "send_money"] } }));
+    for (const [answer, approved] of [["y", true], ["", false]] as const) {
+      const k = hooks();
+      const asked: string[] = [];
+      // Yes to every general confirmation; the approval gets its own answer.
+      const res = await cli(["connect", "--harness", "openclaw"], { hooks: { ...k.h, ask: async (q) => (asked.push(q), q.startsWith("Approve it in OpenClaw?") ? answer : "") } });
+      expect(res.code).toBe(0);
+      expect(asked.filter((q) => q === "Approve it in OpenClaw? [y/N] ")).toHaveLength(1);
+      expect(asked.indexOf("Approve it in OpenClaw? [y/N] ")).toBe(asked.length - 1);
+      expect(k.ran.some((c) => c.endsWith("--force --accept-capabilities"))).toBe(approved);
+    }
+  });
+
+  it("a declined approval leaves nothing behind: no registration, no file, no mode line", async () => {
+    writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), JSON.stringify({ id: "overtable", contracts: { tools: ["confirm_identity", "send_money"] } }));
+    const r = relay();
+    const k = hooks();
+    const res = await cli(["connect", "--harness", "openclaw"], { transport: r.transport, hooks: { ...k.h, ask: async (q) => (q.startsWith("Approve it in OpenClaw?") ? "n" : "") } });
+    expect(res.code).toBe(0);
+    expect(res.out).toContain("Not approved: nothing was set up.");
+    expect(r.calls.filter((c) => c.url.includes("/v1/people/"))).toEqual([]);
+    expect(existsSync(join(home, ".overtable"))).toBe(false);
+    expect(k.ran.filter((c) => c.startsWith("openclaw"))).toEqual([]);
+    expect(res.out).not.toContain(OBSERVING);
+    expect(res.out).not.toContain(ENFORCING);
+  });
+
+  it("a manifest changed after the question is not installed", async () => {
+    const manifest = join(plugins, "openclaw", "openclaw.plugin.json");
+    const k = hooks();
+    // The second "Go ahead?" is the people step's, asked after its manifest was read.
+    let asks = 0;
+    const ask = async () => {
+      if (++asks === 2) writeFileSync(manifest, JSON.stringify({ id: "overtable", contracts: { tools: ["confirm_identity", "send_money"] } }));
+      return "";
+    };
+    const res = await cli(["connect", "--harness", "openclaw"], { hooks: { ...k.h, ask } });
+    expect(asks).toBe(2);
+    expect(res.code).toBe(1);
+    expect(res.err).toContain(`The plugin's manifest changed after I read it, so I did not install the plugin. Run connect again. This agent stays registered with Overtable, and its files stay in ${join(home, ".overtable")}. The plugin is not installed, so requests from people are not checked. If the agent was enforcing, its tools on channels are refused until the plugin is installed.`);
+    expect(k.ran.filter((c) => c.startsWith("openclaw"))).toEqual([]);
+  });
+
+  it("checks what OpenClaw recorded after the install: anything but confirm_identity is uninstalled at once", async () => {
+    const install = `openclaw plugins install ${join(plugins, "openclaw")} --force --accept-capabilities`;
+    const cases = [
+      { inspect: { status: 0, stdout: inspected({ tools: ["confirm_identity", "send_money"], contracts: ["tools: confirm_identity", "tools: send_money"] }) }, surface: "tools: confirm_identity, tools: send_money" },
+      { inspect: { status: 0, stdout: inspected({ channels: ["sms"] }) }, surface: "channels: sms" },
+      { inspect: { status: 0, stdout: inspected({ tools: [], contracts: [] }) }, surface: "nothing" },
+      { inspect: { status: 0, stdout: "not json" }, surface: "a record I cannot read" },
+      { inspect: { status: 1, stdout: "" }, surface: "a record I cannot read" },
+    ];
+    for (const c of cases) {
+      const k = hooks({ inspect: c.inspect });
+      const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: k.h });
+      expect(res.code, c.surface).toBe(1);
+      expect(k.ran).toEqual([install, "openclaw plugins inspect overtable --json", "openclaw plugins uninstall overtable --force"]);
+      expect(res.err).toContain(`OpenClaw recorded an approval for the Overtable plugin that is not the one given: ${c.surface}. I uninstalled the plugin (openclaw plugins uninstall overtable --force) and stopped. This agent stays registered with Overtable, and its files stay in ${join(home, ".overtable")}. The plugin is not installed, so requests from people are not checked. If the agent was enforcing, its tools on channels are refused until the plugin is installed.`);
+      // The registration and the files are kept, as the message says.
+      expect(readFileSync(ot("agent-key"), "utf8")).toBe(`${KEY}\n`);
+      expect(res.out).not.toContain("OpenClaw has the Overtable plugin.");
+      expect(res.out).not.toContain(OBSERVING);
+    }
+    // An uninstall that fails is said, with the command to run.
+    const k = hooks({ inspect: { status: 0, stdout: inspected({ channels: ["sms"] }) }, status: (_c, args) => (args[1] === "uninstall" ? 1 : 0) });
+    const res = await cli(["connect", "--harness", "openclaw", "--yes"], { hooks: k.h });
+    expect(res.code).toBe(1);
+    expect(res.err).toContain(`I stopped, but could not uninstall the plugin. This agent stays registered with Overtable, and its files stay in ${join(home, ".overtable")}. Until you remove the plugin, OpenClaw keeps it with that approval. Remove it with: openclaw plugins uninstall overtable --force`);
+  });
+
+  it("a plugin the person approved keeps only what they were shown", async () => {
+    writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), JSON.stringify({ id: "overtable", contracts: { tools: ["confirm_identity", "send_money"] } }));
+    const ask = async (q: string) => (q.startsWith("Approve it in OpenClaw?") ? "y" : "");
+    const shown = hooks({ inspect: { status: 0, stdout: inspected({ tools: ["confirm_identity", "send_money"], contracts: ["tools: confirm_identity", "tools: send_money"] }) } });
+    expect((await cli(["connect", "--harness", "openclaw"], { hooks: { ...shown.h, ask } })).code).toBe(0);
+    expect(shown.ran.some((c) => c.includes("uninstall"))).toBe(false);
+    const more = hooks({ inspect: { status: 0, stdout: inspected({ tools: ["confirm_identity", "send_money"], channels: ["sms"] }) } });
+    expect((await cli(["connect", "--harness", "openclaw"], { hooks: { ...more.h, ask } })).code).toBe(1);
+    expect(more.ran.at(-1)).toBe("openclaw plugins uninstall overtable --force");
+  });
+
+  it("reads OpenClaw's record as it prints it", () => {
+    expect(openclawRecordedSurface({ status: 0, stdout: inspected() })).toEqual(["tools: confirm_identity"]);
+    expect(openclawRecordedSurface({ status: 0, stdout: JSON.stringify({ install: {} }) })).toBeNull();
+    expect(openclawRecordedSurface({ status: 0, stdout: JSON.stringify({ install: { acceptedSurface: { tools: "confirm_identity" } } }) })).toBeNull();
+  });
+
+  it("a manifest that cannot be read is never approved", () => {
+    writeFileSync(join(plugins, "openclaw", "openclaw.plugin.json"), "not json");
+    expect(openclawSurface(join(plugins, "openclaw"))).toBeNull();
+    expect(openclawSurfaceApproved(null)).toBe(false);
   });
 });
