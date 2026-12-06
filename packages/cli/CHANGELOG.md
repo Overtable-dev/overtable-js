@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Added
 
 - `overtable connect --harness openclaw|hermes` sets up the check for requests from people: it registers the agent with Overtable (a new agent observes), writes the key for a plugin from `OVERTABLE_AGENT_KEY` to `~/.overtable/agent-key` (0600), leaves eight starter rules and the marks file when there are none, and installs the plugin. If Overtable does not check people on the account, or refuses the key, nothing is installed.
-- The package ships the two plugins it installs, in `plugins/openclaw` (`@overtable/openclaw-plugin`) and `plugins/hermes` (`@overtable/hermes-plugin`).
+- The package ships the two plugins it installs, inside it: the OpenClaw plugin in `plugins/openclaw` and the Hermes plugin in `plugins/hermes`. Nothing else is fetched to install them.
 - `overtable enforce`: the agent's rules decide from now on, and it says how many rules do.
 
 ## 0.2.0 (2026-12-02)

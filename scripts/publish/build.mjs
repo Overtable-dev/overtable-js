@@ -353,11 +353,27 @@ function stageWorkspace(config, pkg, version, outDir) {
 }
 
 /** Copies the staged packages a package carries (the CLI's plugins) into it, after they were staged. */
+/**
+ * A carried copy is the plugin as the harness loads it, not an npm package: its own README and CHANGELOG stay
+ * out (they speak of the standalone package), and its package.json keeps only what the harness reads, under a
+ * private name that is no npm name. The carrying package's README and CHANGELOG describe it.
+ */
+const CARRIED_LEAVES_OUT = new Set(["README.md", "CHANGELOG.md"]);
+const CARRIED_MANIFEST_KEEPS = ["type", "main", "exports", "openclaw", "license"];
+
 function stageCarried(pkg, outDir) {
   for (const [dest, source] of Object.entries(pkg.carries ?? {})) {
     const from = join(OUT, source);
     if (!existsSync(from)) throw new Error(`${pkg.name} carries ${source}, which is not staged: list it before ${pkg.name} in packages.json`);
-    cpSync(from, join(outDir, dest), { recursive: true });
+    const to = join(outDir, dest);
+    cpSync(from, to, { recursive: true, filter: (src) => !CARRIED_LEAVES_OUT.has(relative(from, src)) });
+    const manifest = join(to, "package.json");
+    if (existsSync(manifest)) {
+      const own = JSON.parse(readFileSync(manifest, "utf8"));
+      const kept = Object.fromEntries(CARRIED_MANIFEST_KEEPS.filter((k) => own[k] !== undefined).map((k) => [k, own[k]]));
+      const harness = dest.split("/").pop();
+      writeFileSync(manifest, `${JSON.stringify({ name: `${pkg.name}-${harness}-plugin`, private: true, version: own.version, description: `The Overtable plugin for ${{ openclaw: "OpenClaw", hermes: "Hermes" }[harness] ?? harness}, shipped inside ${pkg.name}.`, ...kept }, null, 2)}\n`);
+    }
   }
 }
 
@@ -365,12 +381,20 @@ function stageCarried(pkg, outDir) {
  * What a package that carries others must hold: each carried folder, with the files the CLI looks for before it
  * installs a plugin (packages/cli/src/connect/people.ts, pluginReady). Empty when all is there.
  */
-export function carriedProblems(pkg, outDir) {
+export function carriedProblems(pkg, outDir, config = loadConfig()) {
   const needs = { openclaw: ["openclaw.plugin.json", "package.json", "dist/index.js"], hermes: ["plugin.yaml", "__init__.py", "people_check.py"] };
+  // A package that is not on npm (released: false) is never named inside a released one: a published file
+  // cannot be fixed without a new version (review of #701).
+  const unreleased = pkg.released === false ? [] : config.packages.filter((p) => p.released === false).map((p) => p.name);
   const problems = [];
   for (const dest of Object.keys(pkg.carries ?? {})) {
     const harness = dest.split("/").pop();
     for (const f of needs[harness] ?? []) if (!existsSync(join(outDir, dest, f))) problems.push(`carries ${dest} without ${f}`);
+    if (!existsSync(join(outDir, dest))) continue;
+    for (const file of walk(join(outDir, dest))) {
+      const text = readFileSync(file, "utf8");
+      for (const name of unreleased) if (text.includes(name)) problems.push(`${relative(outDir, file)} names ${name}, which is not on npm`);
+    }
   }
   return problems;
 }
@@ -404,7 +428,7 @@ async function main(argv) {
     const v = version ?? versionOf(config, pkg);
     const manifest = pkg.stage === "workspace" ? stageWorkspace(config, pkg, v, dir) : await bundle(config, pkg, v, dir);
     stageCarried(pkg, dir);
-    const problems = [...checkStaged(dir, manifest), ...carriedProblems(pkg, dir)];
+    const problems = [...checkStaged(dir, manifest), ...carriedProblems(pkg, dir, config)];
     if (problems.length) {
       failed = true;
       console.error(`FAIL ${pkg.name}@${v}:\n  ${problems.join("\n  ")}`);

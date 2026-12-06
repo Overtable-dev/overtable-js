@@ -56,13 +56,19 @@ const RELEASE_WORKFLOW = ".github/workflows/release-packages.yml";
  */
 export function registrySpecs(config) {
   return Object.fromEntries(
-    config.packages.map((p) => {
+    config.packages.filter(isReleased).map((p) => {
       const v = versionOf(config, p);
       if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v ?? "")) throw new Error(`packages.json holds no exact version for ${p.name}: ${v}`);
       return [p.name, `${p.name}@${v}`];
     }),
   );
 }
+
+/**
+ * A package that is on npm: every one but those marked `released: false` in packages.json. The weekly check
+ * (--from-registry) installs and verifies only these; the release pull request of a package removes its marker.
+ */
+export const isReleased = (pkg) => pkg.released !== false;
 
 /** A package whose README has a quickstart to run: every one but those marked `quickstart: false`. */
 export const hasQuickstart = (pkg) => pkg.quickstart !== false;
@@ -189,7 +195,11 @@ async function main(argv) {
     else if (argv[i] === "--version") version = argv[++i];
     else throw new Error(`unknown argument ${argv[i]}`);
   }
-  const config = loadConfig();
+  const loaded = loadConfig();
+  // From the registry, only the packages on npm: a name marked released: false is not there to install.
+  const skipped = argv.includes("--from-registry") ? loaded.packages.filter((p) => !isReleased(p)) : [];
+  const config = { ...loaded, packages: loaded.packages.filter((p) => !skipped.includes(p)) };
+  if (skipped.length) console.log(`not on npm (released: false in packages.json), skipped: ${skipped.map((p) => p.name).join(", ")}`);
   const names = publishedNames(config);
   if (registry && version) throw new Error("--from-registry installs the version of packages.json: no --version");
   const published = registry ? registrySpecs(config) : null;
