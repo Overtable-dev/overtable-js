@@ -1,6 +1,8 @@
 import { brandedEnv, brandedEnvName } from "./env.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join as joinPath } from "node:path";
 import { parseArgs } from "node:util";
 import {
   INVITE_CODE_PATTERN,
@@ -28,7 +30,9 @@ import {
   saveProfile,
   type Profile,
 } from "./profile.js";
-import { DEFAULT_ACCOUNT_URL, connect, type ConnectHooks } from "./connect/index.js";
+import { DEFAULT_ACCOUNT_URL, connect, knownToken, type ConnectHooks } from "./connect/index.js";
+import { connectLang } from "./connect/messages.js";
+import { AGENT_KEY_FILE, configuredRelay, enforce, overtableHome } from "./connect/people.js";
 import { RulesCliError, diff as rulesDiff, pull as rulesPull, push as rulesPush, test as rulesTest, type RulesContext } from "./rules/commands.js";
 import { nodeTransport, type Transport } from "./transport.js";
 
@@ -49,6 +53,7 @@ export const USAGE = `Usage: overtable <command> [options]
 
 Commands:
   connect [--harness claude-code|codex|openclaw|hermes] [--hermes-profile <name>] [--dry-run] [--yes]
+  enforce
   pull [--expand] [--force] [--file <path>]
   diff [--exit-code] [--file <path>]
   test [--file <path>]
@@ -121,7 +126,8 @@ prints a one-time recovery code for the account of a bot's human, used like a ba
 admin oauth-client delete removes an OAuth client (a connected assistant app) and every token
 it holds, with OVERTABLE_ADMIN_TOKEN (or RELAIS_ADMIN_TOKEN). The client ids are in the relay's oauth_clients table.
 admin test-account flags the account of a bot, and every bot of that account, as a test account
-(left out of /admin and of analytics), with OVERTABLE_ADMIN_TOKEN (or RELAIS_ADMIN_TOKEN). --off clears it.
+(left out of /admin and of analytics), with OVERTABLE_ADMIN_TOKEN (or RELAIS_ADMIN_TOKEN). A bot without
+an account gets a mark that only keeps its events out of analytics. --off clears it.
 admin usage prints one organisation's usage counters for a month (default: this month, UTC),
 with OVERTABLE_ADMIN_TOKEN (or RELAIS_ADMIN_TOKEN). --csv prints every line: day, organisation, group, bot, metric, count.
 register needs OVERTABLE_ADMIN_TOKEN (or RELAIS_ADMIN_TOKEN) unless the relay has open registration.
@@ -728,6 +734,14 @@ async function admin(ctx: Context, positionals: string[]): Promise<void> {
       throw usageError("Usage: overtable admin test-account <bot-id> [--off]");
     }
     const flagged = await adminClient(ctx).adminSetTestAccount(id, !ctx.values.off);
+    if (flagged.humanId === null) {
+      ctx.out(
+        flagged.test
+          ? `bot ${id} has no account: it is marked test for analytics only; its server analytics events are left out.`
+          : `bot ${id} is no longer marked test.`,
+      );
+      return;
+    }
     ctx.out(
       flagged.test
         ? `account ${flagged.humanId} is a test account: it and its ${flagged.bots} bot(s) are left out of /admin and analytics.`
@@ -979,6 +993,26 @@ async function rulesCommand(ctx: Context, command: "pull" | "diff" | "test" | "p
   }
 }
 
+/** The agent's rules decide from now on (OpenClaw and Hermes plugins). The key: the environment, a profile, else the plugin's own file. */
+async function enforceCommand(ctx: Context): Promise<void> {
+  const plan = { env: ctx.io.env, home: ctx.io.env["HOME"]?.trim() || homedir() };
+  // First, outside any fallback: a relative OVERTABLE_HOME stops here, before anything is sent.
+  overtableHome(plan);
+  // The relay and the key the plugin uses: the address given, else the one connect set the plugins
+  // up with; the plugin's own key (OVERTABLE_AGENT_KEY, then its file) before any other (review of #634, finding 1).
+  const relayUrl = normalizeRelayUrl(ctx.values.url ?? brandedEnv(ctx.io.env, "URL") ?? configuredRelay(plan) ?? DEFAULT_ACCOUNT_URL);
+  let token = ctx.io.env["OVERTABLE_AGENT_KEY"]?.trim() || undefined;
+  if (!token) {
+    try {
+      token = readFileSync(joinPath(overtableHome(plan), AGENT_KEY_FILE), "utf8").trim() || undefined;
+    } catch {
+      token = undefined;
+    }
+  }
+  token ??= knownToken(ctx.io.env, relayUrl, ctx.profileName);
+  await enforce({ stdout: ctx.io.stdout, transport: ctx.transport }, { relayUrl, token, lang: connectLang(ctx.io.env), plan });
+}
+
 async function connectCommand(ctx: Context): Promise<void> {
   const { values } = ctx;
   await connect(
@@ -1074,6 +1108,9 @@ export async function run(argv: string[], io: CliIo): Promise<number> {
         break;
       case "connect":
         await connectCommand(ctx);
+        break;
+      case "enforce":
+        await enforceCommand(ctx);
         break;
       case "pull":
       case "diff":

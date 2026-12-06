@@ -1,0 +1,18 @@
+{
+  "_source": "A custom function request as https://docs.retellai.com/build/single-multi-prompt/custom-function documents it (name, args, call with call_id, agent_id, agent_version, agent_name, call_status, metadata, retell_llm_dynamic_variables, custom_sip_headers, start_timestamp, transcript, transcript_object). The dynamic variable overtable_caller is the one the recipe's inbound webhook sets. Made-up ids, fictional number.",
+  "name": "move_appointment",
+  "args": { "appointment": "A-2041", "to": "2026-12-03T14:00" },
+  "call": {
+    "call_id": "call_fixture_0001",
+    "agent_id": "agent_fixture_clinic",
+    "agent_version": 1,
+    "agent_name": "Clinic front desk",
+    "call_status": "ongoing",
+    "metadata": {},
+    "retell_llm_dynamic_variables": { "overtable_caller": "+12025550142" },
+    "custom_sip_headers": {},
+    "start_timestamp": 1764676801000,
+    "transcript": "Agent: Hello, how can I help?\nUser: I would like to move my Tuesday appointment to Thursday at two.",
+    "transcript_object": []
+  }
+}

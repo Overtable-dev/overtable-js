@@ -40,8 +40,8 @@ export const DEFAULT_THREAD_LIMIT = 20;
 export const DEFAULT_THREAD_WINDOW_MS = 60 * 60 * 1000;
 
 /**
- * Room (group) members, creator included. OVERTABLE_ROOM_MAX_MEMBERS / RELAIS_ROOM_MAX_MEMBERS may
- * lower or raise it up to the hard bound. A group needs at least ROOM_MIN_MEMBERS.
+ * Room (group) members, creator included. A relay built in code (tests) may lower or raise it up to
+ * the hard bound. A group needs at least ROOM_MIN_MEMBERS.
  */
 export const DEFAULT_ROOM_MAX_MEMBERS = 20;
 export const ROOM_MIN_MEMBERS = 3;

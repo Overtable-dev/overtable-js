@@ -42,6 +42,18 @@ Exit codes: `0` done (or already done, or cancelled), `1` the address did not an
 
 The full reference, with the file each assistant uses: [Connect]({{docs}}/connect/).
 
+## Requests from people (OpenClaw, Hermes)
+
+For OpenClaw and Hermes, `connect` also sets up the check Overtable makes before a tool runs for someone who is not the agent's owner. Make a key for a plugin on the agent's page in Overtable, then:
+
+```sh
+export OVERTABLE_AGENT_KEY=...      # the key for a plugin, shown once
+npx overtable connect --harness openclaw   # or --harness hermes
+npx overtable enforce               # later: the agent's rules decide
+```
+
+`connect` registers the agent (a new agent starts observing: nothing is blocked, Overtable records what would have happened), writes the key to `~/.overtable/agent-key` (readable by you only), leaves eight starter rules and the marks file if there are none, and installs the plugin this package ships: `@overtable/openclaw-plugin` through `openclaw plugins install`, or `@overtable/hermes-plugin` copied to `~/.hermes/plugins/overtable`. If Overtable does not check people on this account, or refuses the key, nothing is installed. `enforce` switches the agent from observing to enforcing.
+
 ## Your rules as code
 
 Your rules live in the console and in `overtable/rules.yaml` in your repository: one state, two views. Make a console token in the console's Agents place (`read` for pull, diff and test; `write` for push), then:

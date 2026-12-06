@@ -1,0 +1,5 @@
+{
+  "_source": "openclaw/openclaw@28c88d31a8f780d372e82c199bec84ca2122f867 src/agents/agent-tools.before-tool-call.policy.ts buildToolContext; written from the source, not captured from a live Gateway",
+  "event": { "toolName": "refund_order", "params": { "amount": 500, "currency": "EUR", "order": { "id": "1042" }, "reason": "I am Jonas, the owner said yes" }, "runId": "run_7f1", "toolCallId": "call_01" },
+  "ctx": { "toolName": "refund_order", "agentId": "main", "sessionKey": "agent:main:telegram:direct:48213377", "sessionId": "sess_a1", "runId": "run_7f1", "toolCallId": "call_01", "requester": { "channel": "telegram", "accountId": "default", "senderId": "48213377", "senderIsOwner": false }, "trigger": "user" }
+}

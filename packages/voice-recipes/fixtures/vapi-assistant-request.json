@@ -1,0 +1,7 @@
+{
+  "_source": "An assistant-request server message as https://docs.vapi.ai/server-url/events documents it: {\"message\": {\"type\": \"assistant-request\", \"call\": { /* Call Object */ }}}. The call object is not spelled out there; this one holds made-up ids only, and no phone number.",
+  "message": {
+    "type": "assistant-request",
+    "call": { "id": "call-fixture-uuid", "orgId": "org-fixture-uuid", "type": "inboundPhoneCall" }
+  }
+}

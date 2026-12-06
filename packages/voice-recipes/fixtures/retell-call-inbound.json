@@ -1,0 +1,13 @@
+{
+  "_source": "The call_inbound payload as https://docs.retellai.com/features/inbound-call-webhook documents it (event, event_timestamp, call_inbound with call_id, agent_id, agent_version, from_number, to_number, custom_sip_headers). Made-up ids; the numbers are in the 555-0100 to 555-0199 range kept for fiction.",
+  "event": "call_inbound",
+  "event_timestamp": 1764676800000,
+  "call_inbound": {
+    "call_id": "call_fixture_0001",
+    "agent_id": "agent_fixture_clinic",
+    "agent_version": 1,
+    "from_number": "+12025550142",
+    "to_number": "+12025550100",
+    "custom_sip_headers": {}
+  }
+}

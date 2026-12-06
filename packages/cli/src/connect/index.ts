@@ -5,6 +5,7 @@ import type { Transport } from "../transport.js";
 import { ADAPTERS, HARNESS_ALIASES, HARNESS_IDS, SERVER_NAME, installedMarkers, type Adapter, type HarnessId, type PlanEnv } from "./adapters.js";
 import { copyBackup, readIfExists, writeWithBackup } from "./files.js";
 import { connectLang, say, type ConnectKey, type ConnectLang } from "./messages.js";
+import { connectPeople, isPeopleHarness, overtableHome, type PeopleHarness } from "./people.js";
 import { verifyConnection } from "./verify.js";
 
 export const DEFAULT_ACCOUNT_URL = "https://app.overtable.dev";
@@ -20,6 +21,8 @@ export interface ConnectHooks {
   /** Opens a page in the browser; returns false if it could not. */
   openUrl?: (url: string) => boolean;
   now?: () => Date;
+  /** The folder of a harness's Overtable plugin; tests point it at a fixture. Default: beside the CLI. */
+  pluginSource?: (harness: PeopleHarness) => string | undefined;
 }
 
 export interface ConnectOptions {
@@ -77,7 +80,7 @@ function nextStep(lang: ConnectLang, id: HarnessId): string {
 }
 
 /** A token from the environment or from a CLI profile on the same relay; never printed. */
-function knownToken(env: NodeJS.ProcessEnv, relayUrl: string, profileName: string): string | undefined {
+export function knownToken(env: NodeJS.ProcessEnv, relayUrl: string, profileName: string): string | undefined {
   const fromEnv = brandedEnv(env, "API_KEY")?.trim() || env["OVERTABLE_BOT_TOKEN"]?.trim();
   if (fromEnv) return fromEnv;
   try {
@@ -90,6 +93,9 @@ function knownToken(env: NodeJS.ProcessEnv, relayUrl: string, profileName: strin
   }
   return undefined;
 }
+
+/** The start of a key for a plugin (relay people/plugin-keys.ts). */
+const PLUGIN_KEY_PREFIX = "otpk_";
 
 export async function connect(io: ConnectIo, opts: ConnectOptions): Promise<void> {
   const lang = connectLang(io.env);
@@ -119,41 +125,68 @@ export async function connect(io: ConnectIo, opts: ConnectOptions): Promise<void
   const claudeAdd = ["mcp", "add", "--transport", "http", "--scope", "user", SERVER_NAME, mcpUrl];
   const claudeRemove = ["mcp", "remove", "--scope", "user", SERVER_NAME];
 
+  const people = isPeopleHarness(adapter.id);
+  // Before anything is written, the MCP entry included: a relative OVERTABLE_HOME stops here (review of #634).
+  if (people) overtableHome(planEnv);
   if (plan.status === "unchanged") {
     out("alreadyDone", { path });
   } else {
     out(plan.status === "add" ? "willAdd" : "willReplace", { path });
     if (useCli) out("willRun", { command: `claude ${claudeAdd.join(" ")}` });
+    if (opts.dryRun && !people) {
+      out("dryRun");
+      return;
+    }
+    if (!opts.dryRun) {
+      if (!opts.yes) {
+        if (!io.hooks.ask) fail(lang, "needYes");
+        const answer = (await io.hooks.ask(`${say(lang, "confirm")} [${lang === "fr" ? "O/n" : "Y/n"}] `)).trim().toLowerCase();
+        if (!["", "y", "yes", "o", "oui"].includes(answer)) {
+          out("cancelled");
+          return;
+        }
+      }
+      const now = (io.hooks.now ?? (() => new Date()))();
+      let backup: string | null = null;
+      if (useCli) {
+        // A running Claude Code owns ~/.claude.json: let its own command do the write, keep a copy first.
+        if (existing !== null) backup = copyBackup(path, now);
+        if (plan.status === "replace") io.hooks.exec!("claude", claudeRemove);
+        if (io.hooks.exec!("claude", claudeAdd) !== 0) {
+          throw new CliError(`claude mcp add failed. Add it by hand:\n${adapter.snippet(mcpUrl)}`, 1);
+        }
+      } else {
+        backup = writeWithBackup(path, plan.next, now);
+      }
+      if (backup) out("backup", { path: backup });
+      out("written", { path });
+    }
+  }
+
+  const harnessId = adapter.id;
+  // OpenClaw and Hermes: the key for a plugin the owner made on the agent's page (Founder Mode, F10) comes first.
+  const agentKey = isPeopleHarness(harnessId) ? io.env["OVERTABLE_AGENT_KEY"]?.trim() || undefined : undefined;
+  const token = agentKey ?? knownToken(io.env, relayUrl, opts.profile);
+  if (isPeopleHarness(harnessId)) {
+    // OpenClaw and Hermes: the check for requests from people, at the harness's hook (src/connect/people.ts).
+    const installed = await connectPeople(
+      { env: io.env, stdout: io.stdout, transport: io.transport, which: io.hooks.which ?? (() => undefined), exec: io.hooks.exec, ask: io.hooks.ask, pluginSource: io.hooks.pluginSource },
+      { harness: harnessId, relayUrl, defaultUrl: DEFAULT_ACCOUNT_URL, token, plan: planEnv, dryRun: opts.dryRun, yes: opts.yes, lang },
+    );
     if (opts.dryRun) {
       out("dryRun");
       return;
     }
-    if (!opts.yes) {
-      if (!io.hooks.ask) fail(lang, "needYes");
-      const answer = (await io.hooks.ask(`${say(lang, "confirm")} [${lang === "fr" ? "O/n" : "Y/n"}] `)).trim().toLowerCase();
-      if (!["", "y", "yes", "o", "oui"].includes(answer)) {
-        out("cancelled");
-        return;
-      }
+    // A key for a plugin (Founder Mode, F10): the check is what it is for, so connect ends on it. The
+    // MCP sign-in is one optional line under it, never the last word of the command.
+    if (installed !== null && token?.startsWith(PLUGIN_KEY_PREFIX)) {
+      out("pluginKeyDone", { mode: installed });
+      out("pluginKeySignIn", { url: `${relayUrl}/app` });
+      return;
     }
-    const now = (io.hooks.now ?? (() => new Date()))();
-    let backup: string | null = null;
-    if (useCli) {
-      // A running Claude Code owns ~/.claude.json: let its own command do the write, keep a copy first.
-      if (existing !== null) backup = copyBackup(path, now);
-      if (plan.status === "replace") io.hooks.exec!("claude", claudeRemove);
-      if (io.hooks.exec!("claude", claudeAdd) !== 0) {
-        throw new CliError(`claude mcp add failed. Add it by hand:\n${adapter.snippet(mcpUrl)}`, 1);
-      }
-    } else {
-      backup = writeWithBackup(path, plan.next, now);
-    }
-    if (backup) out("backup", { path: backup });
-    out("written", { path });
   }
-
-  const token = knownToken(io.env, relayUrl, opts.profile);
-  const result = await verifyConnection(io.transport, relayUrl, token);
+  // A key for a plugin makes the plugin's calls only: the MCP address is checked without it, and asks the owner to sign in there.
+  const result = await verifyConnection(io.transport, relayUrl, token?.startsWith(PLUGIN_KEY_PREFIX) ? undefined : token);
   switch (result.state) {
     case "ok":
       if (result.bot) out("connectedAs", { bot: result.bot.botName, human: result.bot.humanName });

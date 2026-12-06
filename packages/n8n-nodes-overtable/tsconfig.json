@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*", "../people-check/src/**/*"],
+  "exclude": ["src/**/*.test.ts", "../people-check/src/**/*.test.ts"]
+}
