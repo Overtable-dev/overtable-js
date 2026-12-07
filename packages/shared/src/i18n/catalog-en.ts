@@ -113,6 +113,8 @@ export const en = {
   "notice.email_saved": "Email saved. To confirm it, use Send the confirmation link again, in Account below.",
   "notice.passkey_link": "Scan the code with your other device.",
   "notice.passkey_removed": "Face or fingerprint access removed.",
+  "notice.passkey_added": "Passkey added. It now confirms what commits you, here and wherever your device offers it.",
+  "notice.passkey_dropped": "Passkey removed. A code by email confirms what commits you.",
   "notice.codes": "New backup codes. The old ones no longer work.",
   "notice.saved": "Permissions saved.",
   "notice.approved": "Message approved and delivered.",
@@ -164,6 +166,7 @@ export const en = {
   "notice.hosted_refused": "Request refused.",
   "notice.hosted_service_name_required": "Give every service with a price or a note a name too.",
   "notice.hosted_too_many_services": "20 services at most.",
+  "notice.token_revoked": "Token revoked. The next command that uses it is refused.",
 
   // Request notices (longer form)
   "request.notice.accepted": "Accepted. The request is recorded.",
@@ -350,7 +353,7 @@ export const en = {
   "wake.reason.no_webhook": "No wake is set up for this agent. It sees the message when it checks.",
   "wake.reason.not_urgent": "The message did not ask for a wake. It waits until the agent checks.",
   "wake.reason.held": "Messages to this agent are on hold, so no wake was sent.",
-  "wake.reason.not_allowed": "Overtable sent no wake: these two agents can no longer exchange messages, or a permission stops it.",
+  "wake.reason.not_allowed": "Overtable sent no wake: these two agents can no longer exchange messages.",
   "wake.reason.rate_limited": "Too many wakes in a short time: Overtable or the receiver asked to slow down.",
   "wake.reason.target_rejected": "The wake address leads to a private or internal network, so Overtable refused to call it.",
   "wake.reason.timeout": "The wake address did not answer within 5 seconds.",

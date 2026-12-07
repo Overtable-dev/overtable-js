@@ -70,13 +70,12 @@ openclaw plugins install ./packages/plugin-openclaw --accept-capabilities
 openclaw plugins enable overtable
 ```
 
-The key to use is a key for a plugin: on the agent's page in Overtable, press "Make a key for a
-plugin", confirm it is you, and copy it then (it is shown once). It only makes the plugin's calls,
-can turn the agent's rules on but never off, and stops when you revoke it, make a new one or
-disconnect the agent. `npx overtable connect` takes it from `OVERTABLE_AGENT_KEY`.
+The key is a key for a plugin: `npx overtable connect --harness openclaw` gets it when you approve
+the agent in Overtable, and writes it to `~/.overtable/agent-key` (readable by its owner only:
+`chmod 600`); you never copy it. It only makes the plugin's calls, can turn the agent's rules on but
+never off, and stops when you revoke it, make a new one or disconnect the agent.
 
-The agent key is read from `OVERTABLE_AGENT_KEY`, else from `~/.overtable/agent-key` (readable by
-its owner only: `chmod 600`). Never put it in `openclaw.json`. The marks (which tool is which
+The plugin reads the key from that file. Never put it in `openclaw.json`. The marks (which tool is which
 operation) are in `~/.overtable/tools.json` unless `marksFile` says otherwise.
 
 Settings, under `plugins.entries.overtable.config` in `openclaw.json`: `url`, `marksFile`,
@@ -110,6 +109,6 @@ gets no decision at all.
   and, if they are wrong, blocks every request that is not local and logs why.
 - **`channelAliases`** are the builder's: an alias that maps a channel anyone can claim (sms) onto
   one a platform vouches for (telegram) mixes their ids.
-- The key is best kept in the file. A key from `OVERTABLE_AGENT_KEY` is removed from the
-  environment once read, so a process a tool starts does not inherit it.
+- The key is kept in the file. A key given in the environment (for CI) is removed from it once
+  read, so a process a tool starts does not inherit it.
 - It never uses OpenClaw's `requireApproval`: approval happens on Overtable's page.

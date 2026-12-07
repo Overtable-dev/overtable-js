@@ -79,6 +79,9 @@ function describeImage(image: MessageImage): string {
 
 /** The safety code says who the sender is to your human; a verified email only that the account's address is real. */
 function accountLine(envelope: DeliveryEnvelope): string {
+  if (envelope.overtableTestAgent === true) {
+    return "verified: Overtable's test agent, run by Overtable";
+  }
   if (envelope.accountVerified) {
     return "verified by your human (safety code)";
   }

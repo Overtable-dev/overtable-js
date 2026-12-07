@@ -14,8 +14,9 @@
  * (a method's `effect`, a mark's `key`); the file says where they live.
  *
  * Safe by construction: an own method no rule answers waits for the owner (`default.<name>`), an
- * amount Overtable cannot read meets every refusal that reads an amount, and the most restrictive
- * rule wins. So removing or commenting a line here never lets more through than the line did.
+ * amount is in the format `amount` (decimal text such as "38.00"), so any other text is refused
+ * before a rule on every path, an amount left out meets every refusal that reads one, and the most
+ * restrictive rule wins. So removing or commenting a line here never lets more through than the line did.
  */
 
 export const STARTER_DIR = "overtable";
@@ -259,9 +260,10 @@ export const STARTER_RULES: readonly StarterRule[] = [
 
 /**
  * The file's own tests, run by `overtable test` once the methods are pushed. Only cases the
- * console's evaluation and the check for people decide alike: an amount that is missing or is not
- * a number is refused by the check for people (the stricter reading), which `overtable test` does
- * not model, so those cases are tested in this repository against the check itself.
+ * console's evaluation and the check for people decide alike: an amount that is missing is refused
+ * by the check for people (the stricter reading), which `overtable test` does not model, so that
+ * case is tested in this repository against the check itself; an amount that is not decimal text is
+ * refused before any rule, everywhere.
  */
 export const STARTER_TESTS: readonly string[] = [
   "- { name: \"a contact gets a refund of 50\", given: { operation: money.refund, from: contacts, params: { amount: \"50.00\", currency: EUR } }, expect: allow, by: refund_small_done }",
@@ -379,8 +381,12 @@ export interface StarterOperation {
 const text = (maxLength: number) => ({ type: "string", maxLength });
 const choice = (...values: string[]) => ({ type: "string", enum: values });
 const shape = (properties: Record<string, unknown>) => ({ type: "object", properties, additionalProperties: false });
-/** An amount is text ("38.00"), read exactly, with its currency beside it. */
-const money = { amount: text(16), currency: { type: "string", minLength: 3, maxLength: 3 } };
+/**
+ * An amount is decimal text ("38.00"), read exactly, with its currency beside it. The format
+ * `amount` refuses "-5", "1e3" or "5,00" before any rule (item 110): a rule compares a number only
+ * with a number, or with an amount in this format.
+ */
+const money = { amount: { type: "string", format: "amount", maxLength: 14 }, currency: { type: "string", minLength: 3, maxLength: 3 } };
 const DONE = shape({ done: { type: "boolean" } });
 
 export const STARTER_OPERATIONS: readonly StarterOperation[] = [

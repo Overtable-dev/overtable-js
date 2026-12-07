@@ -86,7 +86,7 @@
       "entries": { ".": "src/index.ts" },
       "bin": { "overtable": "src/bin.ts" },
       "dependencies": ["http-proxy-agent", "https-proxy-agent", "socks-proxy-agent"],
-      "version": "0.3.0",
+      "version": "0.4.0",
       "assets": ["plugins"],
       "carries": { "plugins/openclaw": "plugin-openclaw", "plugins/hermes": "plugin-hermes/overtable" }
     },

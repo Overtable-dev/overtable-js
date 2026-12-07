@@ -71,7 +71,7 @@ A run with no channel and no sender runs unchecked only when the harness positiv
 (the owner at the terminal). A run with no requester and no such word is a Stranger, and cannot be
 checked: refused.
 
-On the builder's machine (`src/node.ts`): the agent key comes from `OVERTABLE_AGENT_KEY`, else from
+On the builder's machine (`src/node.ts`): the agent key comes from the environment (for CI), else from
 `~/.overtable/agent-key` (or `$OVERTABLE_HOME/agent-key`), which must be readable by its owner only;
 never from the harness's own config. The marks are the builder's `overtable/tools.json`. The state
 (whether the agent observes, owner digests, a count) is kept in a 0600 file named after a digest of

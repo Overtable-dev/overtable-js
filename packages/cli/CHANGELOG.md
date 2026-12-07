@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break the API.
 
+## 0.4.0 (2026-12-07)
+
+### Changed
+
+- After you deny a version of your rules file in Approvals (or it expires), `pull` no longer refuses the file as holding unpushed changes: it writes your rules in force and says "Your last version was not approved. This file now holds your rules in force." An edit beside that version still stops the pull, as before.
+
+- `pull`, `push` and the help say that a change that widens "waits for your approval in Approvals" (it said "your confirmation"). The README links the guide [Your rules as a file](https://overtable.dev/docs/rules-as-code/).
+- `pull` asks Overtable first: a revoked or unknown token always says "This token is unknown or revoked. Make another one on Inbound, under Edit as a file.", whatever `overtable/rules.yaml` holds, and the file is left alone (it said the file "cannot be compared with the console" and suggested `pull --force`). The help and the "No token" line say a console token is made on Inbound, under Edit as a file.
+- The starter actions `money.refund` and `money.discount` carry their amount in the format `amount`: decimal text such as "38.00". An amount like "-5", "1e3" or "5,00" is refused before any rule reads it.
+- `overtable connect --harness openclaw|hermes` needs no key in a variable: it prints a link and a short code, you approve the agent in Overtable (signed in, with a fresh confirmation), and it gets the agent's key for a plugin itself, writes it to `~/.overtable/agent-key` (0600) and never prints it. Run again, it reuses that key while Overtable accepts it. A key set for CI still comes first.
+
 ## 0.3.0 (2026-12-06)
 
 ### Added

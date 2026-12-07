@@ -6,6 +6,7 @@ import { CliError } from "../profile.js";
 import type { Transport } from "../transport.js";
 import type { HarnessId, PlanEnv } from "./adapters.js";
 import { say, type ConnectKey, type ConnectLang } from "./messages.js";
+import { signInForKey, type SignInIo } from "./sign-in.js";
 import { OPERATION_FILE_NAMES, STARTER_DIR, STARTER_OPERATIONS_FILE, STARTER_RULES, STARTER_RULES_FILE, starterOperationsModule, starterRulesYaml } from "./starter.js";
 
 /**
@@ -210,6 +211,11 @@ export interface PeopleIo {
   capture?: ((command: string, args: string[]) => { status: number; stdout: string }) | undefined;
   ask?: ((question: string) => Promise<string>) | undefined;
   pluginSource?: ((harness: PeopleHarness) => string | undefined) | undefined;
+  /**
+   * The browser sign-in (env-zero, part 3: src/connect/sign-in.ts), used when no key was given: absent,
+   * connect says how to get one and installs nothing.
+   */
+  signIn?: Omit<SignInIo, "transport" | "stdout"> | undefined;
 }
 
 export interface PeopleOptions {
@@ -283,6 +289,26 @@ export function writeAgentKey(p: PlanEnv, key: string): "written" | "unchanged" 
 }
 
 /**
+ * The relay, then the key it issued (review of #707, delta S3-2). A key on file for another relay is removed
+ * first: a stop at any point leaves either no key or a key beside the relay that issued it, so `savedKey`
+ * never sends one relay's key to another.
+ */
+export function saveRelayAndKey(p: PlanEnv, base: string, key: string): void {
+  const home = overtableHome(p);
+  if (configuredRelay(p) !== base) {
+    let onFile: string | undefined;
+    try {
+      onFile = readFileSync(join(home, AGENT_KEY_FILE), "utf8").trim();
+    } catch {
+      // No key on file.
+    }
+    if (onFile !== undefined && onFile !== key) rmSync(join(home, AGENT_KEY_FILE), { force: true });
+  }
+  writeWhole(join(home, PEOPLE_SETTINGS_FILE), `${JSON.stringify({ url: base })}\n`, 0o600);
+  writeAgentKey(p, key);
+}
+
+/**
  * The eight starter rules and the methods they name, beside the marks file: `overtable/rules.yaml`
  * and `overtable/operations.mjs` (src/connect/starter.ts), where `overtable push` reads them when it
  * runs from the Overtable folder. Every rule observes. Written once: a rules file already there is
@@ -302,6 +328,29 @@ const describeOutcome = (outcome: unknown): ConnectKey | null =>
   outcome === "allow" ? "checkWouldRun" : outcome === "deny" ? "checkWouldRefuse" : outcome === "escalate" ? "checkWouldWait" : null;
 
 /**
+ * The key already in the plugin's own file, when it is a key for a plugin that Overtable still accepts
+ * (GET /v1/people/mode answers 200): running connect again then needs no new approval. Only on the relay
+ * connect set the plugins up with (review of #707, S3-1): the key is never sent to another origin.
+ */
+async function savedKey(io: PeopleIo, p: PlanEnv, base: string): Promise<string | undefined> {
+  const issuer = configuredRelay(p);
+  if (issuer === undefined || issuer !== base) return undefined;
+  let key: string;
+  try {
+    key = readFileSync(join(overtableHome(p), AGENT_KEY_FILE), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+  if (!/^otpk_[A-Za-z0-9_-]{43}$/.test(key)) return undefined;
+  try {
+    const read = await io.transport({ method: "GET", url: `${base}${PEOPLE_MODE_PATH}`, headers: { accept: "application/json", authorization: `Bearer ${key}` } });
+    return read.status === 200 ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The plugin, the agent key and the marks file. Returns without installing anything when Overtable
  * does not check requests from people for this agent, so the agent keeps working as it did (null);
  * once installed, the agent's mode.
@@ -311,10 +360,6 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
   const home = overtableHome(o.plan);
   const label = o.harness === "openclaw" ? "OpenClaw" : "Hermes";
 
-  if (!o.token) {
-    out("checkNoKey");
-    return null;
-  }
   const source = (io.pluginSource ?? defaultPluginSource)(o.harness);
   if (source === undefined) {
     out("checkNoPlugin", { harness: label });
@@ -349,8 +394,22 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
     return null;
   }
 
-  const auth = { authorization: `Bearer ${o.token}` };
   const base = peopleOrigin(o.relayUrl, o.lang);
+  // The key: the one given (OVERTABLE_AGENT_KEY or a profile), else the plugin's own file when Overtable
+  // still accepts it, else the browser sign-in, where the owner approves this agent (env-zero, part 3).
+  let token = o.token ?? (await savedKey(io, o.plan, base)) ?? null;
+  if (!token && !io.signIn) {
+    out("checkNoKey");
+    return null;
+  }
+  if (!token) {
+    token = await signInForKey({ ...io.signIn!, transport: io.transport, stdout: io.stdout }, { base, harness: o.harness, lang: o.lang });
+    if (!token) return null;
+    // Saved at once, with the relay that issued it (review of #707, S2 and S3-1): collecting the key ended
+    // the agent's previous one, so a failure below must never lose it. Run again, connect reuses it there only.
+    saveRelayAndKey(o.plan, base, token);
+  }
+  const auth = { authorization: `Bearer ${token}` };
   // 1. Overtable registers the plugin: observing for a new agent, unchanged for one already enforcing.
   let mode: ModeView | null;
   try {
@@ -396,7 +455,7 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
   }
 
   // 3. The files. The key is never printed, not even in part.
-  writeAgentKey(o.plan, o.token);
+  saveRelayAndKey(o.plan, base, token);
   const marks = join(home, MARKS_FILE);
   if (!existsSync(marks)) writeWhole(marks, "{}\n", 0o600);
   out("checkMarks", { path: marks });
@@ -413,7 +472,6 @@ export async function connectPeople(io: PeopleIo, o: PeopleOptions): Promise<"ob
   const starter = writeStarter(o.plan);
   out(starter.written ? (mode.mode === "observing" ? "checkStarter" : "checkStarterEnforcing") : "checkStarterKept", { path: starter.path, count: STARTER_RULES.length, home });
 
-  writeWhole(join(home, PEOPLE_SETTINGS_FILE), `${JSON.stringify({ url: base })}\n`, 0o600);
   if (o.harness === "openclaw") installOpenclaw(io, o, base, source, out, surface ?? []);
   else installHermes(io, o, base, source, out);
 

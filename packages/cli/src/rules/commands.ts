@@ -14,7 +14,7 @@ import { YamlError, parseYaml, type YamlValue } from "./yaml.js";
  * - diff: shows what a push would change, rule by rule, tightening or widening. Changes nothing.
  * - test: runs the file's `tests` against the file's own rules, evaluate only. Changes nothing.
  * - push: sends overtable/operations.ts (definitions only) then the file. What tightens applies at
- *   once; what widens waits for your fresh confirmation in the console (exit code 3 until then).
+ *   once; what widens waits for your approval in Approvals (exit code 3 until then).
  *
  * They sign in with a console token (OVERTABLE_TOKEN), made in the console's Agents place: `read`
  * for pull, diff and test, `write` for push.
@@ -48,7 +48,7 @@ const TOP_KEYS = ["base", "template", "rules", "tests"];
 const TEST_KEYS = ["name", "given", "expect", "by"];
 
 async function call<T>(ctx: RulesContext, method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string; code?: string } }> {
-  if (!ctx.token) throw new RulesCliError("No token: set OVERTABLE_TOKEN to a console token made in Agents (read for pull, diff and test; write for push).", 2);
+  if (!ctx.token) throw new RulesCliError("No token: set OVERTABLE_TOKEN to a console token made on Inbound, under Edit as a file (read for pull, diff and test; write for push).", 2);
   const res = await ctx.transport({
     method,
     url: `${ctx.relayUrl.replace(/\/$/, "")}${path}`,
@@ -111,7 +111,7 @@ function readFile(ctx: RulesContext): RulesFile {
 
 function changeLine(c: Change): string {
   const sign = c.kind === "added" ? "+" : c.kind === "removed" ? "-" : c.kind === "enforced" ? "!" : "~";
-  const effect = c.effect === "widens" ? "widens: waits for your confirmation" : c.effect === "tightens" ? "tightens" : "decides nothing";
+  const effect = c.effect === "widens" ? "widens: waits for your approval" : c.effect === "tightens" ? "tightens" : "decides nothing";
   return `  ${sign} ${c.id}${c.title ? ` (${c.title})` : ""}: ${c.kind}, ${effect}`;
 }
 
@@ -131,17 +131,18 @@ function commitOf(cwd: string): string | null {
  * the console also changed still counts as the file's own edit. null when the file cannot be
  * compared (unreadable, a base the relay refuses or does not know).
  */
-async function unpushed(ctx: RulesContext): Promise<Change[] | null> {
+async function unpushed(ctx: RulesContext): Promise<{ lost: Change[]; notApproved: boolean } | null> {
   let file: RulesFile;
   try {
     file = readFile(ctx);
   } catch {
     return null;
   }
-  const res = await call<{ changes: Change[]; fileEdits?: string[] | null }>(ctx, "POST", "/app/api/rules/diff", { base: file.base, template: file.template, rules: file.rules });
+  const res = await call<{ changes: Change[]; fileEdits?: string[] | null; notApproved?: string[] }>(ctx, "POST", "/app/api/rules/diff", { base: file.base, template: file.template, rules: file.rules });
   if (res.status !== 200 || !Array.isArray(res.body.fileEdits)) return null;
   const said = new Map(res.body.changes.map((c) => [c.id, c]));
-  return res.body.fileEdits.map((id) => said.get(id) ?? { id, kind: "changed", effect: "neutral", title: null });
+  // A version pushed from this file that was not approved (denied, or expired) is no edit to keep: the relay leaves it out of fileEdits.
+  return { lost: res.body.fileEdits.map((id) => said.get(id) ?? { id, kind: "changed", effect: "neutral", title: null }), notApproved: Array.isArray(res.body.notApproved) && res.body.notApproved.length > 0 };
 }
 
 /** Whether something is at this path, a link included (a dangling link too): never followed. */
@@ -205,9 +206,16 @@ function backupPath(path: string): string {
 export async function pull(ctx: RulesContext, expand: boolean, force = false): Promise<number> {
   const path = resolve(ctx.cwd, ctx.file);
   assertNoLink(ctx, path);
+  // The relay first (rules-file-panel-fixes, Grok's finding 2): a revoked or unknown token always gets the
+  // relay's own sentence, whatever the local file, never a word about comparing it.
+  const res = await call<{ base: string; yaml: string; file: { rules: unknown[] } }>(ctx, "GET", `/app/api/rules/pull${expand ? "?expand=1" : ""}`);
+  if (res.status !== 200) fail(res);
+  let notApproved = false;
   if (existsSync(path)) {
     // A pull never drops your unpushed edits silently: refused, or kept in a .bak with --force.
-    const lost = await unpushed(ctx);
+    const found = await unpushed(ctx);
+    const lost = found?.lost ?? null;
+    notApproved = found?.notApproved ?? false;
     if (lost === null || lost.length > 0) {
       if (!force) {
         if (lost === null) ctx.out(`${ctx.file} cannot be compared with the console (unreadable, or its base is refused).`);
@@ -224,8 +232,6 @@ export async function pull(ctx: RulesContext, expand: boolean, force = false): P
       ctx.out(`Your old ${ctx.file} is kept as ${ctx.file}${backup.slice(path.length)}.`);
     }
   }
-  const res = await call<{ base: string; yaml: string; file: { rules: unknown[] } }>(ctx, "GET", `/app/api/rules/pull${expand ? "?expand=1" : ""}`);
-  if (res.status !== 200) fail(res);
   // Your tests stay: pull writes the rules, never your expectations.
   let tests: unknown[] = [];
   if (existsSync(path)) {
@@ -240,6 +246,7 @@ export async function pull(ctx: RulesContext, expand: boolean, force = false): P
   mkdirSync(dirname(path), { recursive: true });
   const yaml = res.body.yaml + (tests.length > 0 ? `tests:\n${tests.map((t) => `  - ${JSON.stringify(t)}`).join("\n")}\n` : "");
   writeRules(ctx, path, yaml);
+  if (notApproved) ctx.out("Your last version was not approved. This file now holds your rules in force.");
   ctx.out(`Pulled ${res.body.base}: ${res.body.file.rules.length} rule${res.body.file.rules.length === 1 ? "" : "s"} into ${ctx.file}${tests.length ? `, your ${tests.length} test${tests.length === 1 ? "" : "s"} kept` : ""}.`);
   return 0;
 }
@@ -344,7 +351,7 @@ export async function push(ctx: RulesContext, force: boolean): Promise<number> {
   if (res.status === 409 && res.body.code === "console_ahead") {
     ctx.out(res.body.error ?? "Not pushed: the console is ahead of this file.");
     for (const c of res.body.consoleAhead ?? []) ctx.out(changeLine(c));
-    ctx.out("Run overtable pull, then push again (or push --force to replace the console's rules; what widens still waits for your confirmation).");
+    ctx.out("Run overtable pull, then push again (or push --force to replace the console's rules; what widens still waits for your approval).");
     return 1;
   }
   if (res.status !== 200) fail(res);
@@ -357,7 +364,7 @@ export async function push(ctx: RulesContext, force: boolean): Promise<number> {
   if (status === "applied") ctx.out(`Pushed: ${applied.length} change${applied.length === 1 ? "" : "s"} in force (${base}).`);
   if (status === "needs_confirmation") {
     for (const c of waiting) ctx.out(changeLine(c));
-    ctx.out(`${waiting.length} change${waiting.length === 1 ? "" : "s"} widen${waiting.length === 1 ? "s" : ""}: ${waiting.length === 1 ? "it waits" : "they wait"} for your confirmation in Approvals${res.body.confirmAt ? ` (${res.body.confirmAt})` : ""}. Until then nothing of ${waiting.length === 1 ? "it" : "them"} applies.`);
+    ctx.out(`${waiting.length} change${waiting.length === 1 ? "" : "s"} widen${waiting.length === 1 ? "s" : ""}: ${waiting.length === 1 ? "it waits" : "they wait"} for your approval in Approvals${res.body.confirmAt ? ` (${res.body.confirmAt})` : ""}. Until then nothing of ${waiting.length === 1 ? "it" : "them"} applies.`);
     // Not done until the owner confirms: CI reads exit code 3, never a plain success.
     return 3;
   }
