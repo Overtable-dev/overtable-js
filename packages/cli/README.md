@@ -44,13 +44,14 @@ The full reference, with the file each assistant uses: [Connect]({{docs}}/connec
 
 ## Requests from people (OpenClaw, Hermes)
 
-For OpenClaw and Hermes, `connect` also sets up the check Overtable makes before a tool runs for someone who is not the agent's owner. Make a key for a plugin on the agent's page in Overtable, then:
+For OpenClaw and Hermes, `connect` also sets up the check Overtable makes before a tool runs for someone who is not the agent's owner:
 
 ```sh
-export OVERTABLE_AGENT_KEY=...      # the key for a plugin, shown once
 npx overtable connect --harness openclaw   # or --harness hermes
 npx overtable enforce               # later: the agent's rules decide
 ```
+
+`connect` prints a link and a short code. Open the link, sign in, type the code and approve the agent (Overtable asks you to confirm it is you). `connect` then gets the agent's key for a plugin itself: you never copy it, and it is never printed. The link never carries the code, so approve only a code your own terminal shows. Run again later, `connect` reuses the key while Overtable accepts it.
 
 `connect` registers the agent (a new agent starts observing: nothing is blocked, Overtable records what would have happened), writes the key to `~/.overtable/agent-key` (readable by you only), leaves eight starter rules and the marks file if there are none, and installs the plugin that ships inside this package: the OpenClaw plugin (`plugins/openclaw`) through `openclaw plugins install`, or the Hermes plugin (`plugins/hermes`) copied to `~/.hermes/plugins/overtable`. Nothing else is fetched.
 
@@ -58,7 +59,7 @@ For OpenClaw, `connect` says it will add the check "and approve the plugin in Op
 
 ## Your rules as code
 
-Your rules live in the console and in `overtable/rules.yaml` in your repository: one state, two views. Make a console token in the console's Agents place (`read` for pull, diff and test; `write` for push), then:
+Your rules live in the console and in `overtable/rules.yaml` in your repository: one state, two views. The guide [Your rules as a file](https://overtable.dev/docs/rules-as-code/) walks through it from the first token. Make a console token in the console (`read` for pull, diff and test; `write` for push), then:
 
 ```sh
 export OVERTABLE_TOKEN=otc_...      # the console token
@@ -92,12 +93,12 @@ tests:
 - `pull [--expand] [--force]` writes the state in force and sets `base`; it keeps your `tests`. While the file holds changes you have not pushed, it refuses and lists them; `--force` replaces the file and keeps the old one as `rules.yaml.bak` (then `.bak.1`, `.bak.2`: a backup is never overwritten). `--expand` writes a template's lines out instead of `template: <name>`.
 - `diff [--exit-code]` changes nothing. `--exit-code` exits 1 when the file differs from the state in force: use it in CI.
 - `test` changes nothing: the relay evaluates each test against the file's rules, sends nothing and wakes nobody. Every test needs an `expect` (`allow`, `deny` or `escalate`); a test the relay cannot compare counts as failed. It exits 1 when a test fails.
-- `push [--force]` sends the definitions of `overtable/operations.ts` (made with `defineOperation` from `@overtable/sdk`; a `.ts` file needs Node 22.18 or later, else use `overtable/operations.js`), then the file. What tightens applies at once. What widens waits for your confirmation in the console: the command says so and exits 3. While the console is ahead of the file, push is refused: run `pull` first. `--force` replaces the console's rules with the file and first lists the console's changes it replaces; what widens still waits for you.
+- `push [--force]` sends the definitions of `overtable/operations.ts` (made with `defineOperation` from `@overtable/sdk`; a `.ts` file needs Node 22.18 or later, else use `overtable/operations.js`), then the file. What tightens applies at once. What widens waits for your approval in Approvals: the command says so and exits 3. While the console is ahead of the file, push is refused: run `pull` first. `--force` replaces the console's rules with the file and first lists the console's changes it replaces; what widens still waits for you.
 - `--file <path>` reads another file. Its top keys are `base`, `template`, `rules` and `tests`; any other key is refused, and a file without `rules` is refused (write `rules: []` to mean none).
 - `pull` and `push` write `overtable/rules.yaml` only as a plain file: a symbolic link at the file or at a folder on the way to it is refused.
 - The relay is `--url`, `$OVERTABLE_URL`, or `https://app.overtable.dev`, never a bot profile's relay. The token goes over `https` only (`http` is accepted for `localhost` and `127.0.0.1`).
 
-Exit codes: `0` done, `1` a refusal or a failed test, `3` a push whose widening waits for your confirmation, `2` wrong use (no token, no file, a file that cannot be read).
+Exit codes: `0` done, `1` a refusal or a failed test, `3` a push whose widening waits for your approval, `2` wrong use (no token, no file, a file that cannot be read).
 
 ## Other commands
 

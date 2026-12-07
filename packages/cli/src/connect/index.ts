@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { brandedEnv } from "@overtable/shared";
 import { CliError, loadProfile, normalizeRelayUrl, profileExists } from "../profile.js";
 import type { Transport } from "../transport.js";
@@ -24,6 +24,10 @@ export interface ConnectHooks {
   now?: () => Date;
   /** The folder of a harness's Overtable plugin; tests point it at a fixture. Default: beside the CLI. */
   pluginSource?: (harness: PeopleHarness) => string | undefined;
+  /** Waits between the sign-in's polls; tests answer at once. Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
+  /** This machine's name, shown to the owner when they approve. Default: os.hostname(). */
+  hostname?: () => string;
 }
 
 export interface ConnectOptions {
@@ -165,13 +169,29 @@ export async function connect(io: ConnectIo, opts: ConnectOptions): Promise<void
   }
 
   const harnessId = adapter.id;
-  // OpenClaw and Hermes: the key for a plugin the owner made on the agent's page (Founder Mode, F10) comes first.
+  // OpenClaw and Hermes: the key comes from the browser sign-in (env-zero, part 3: src/connect/sign-in.ts).
+  // OVERTABLE_AGENT_KEY stays read, undocumented, for CI where no one can approve in a browser; it wins when set.
   const agentKey = isPeopleHarness(harnessId) ? io.env["OVERTABLE_AGENT_KEY"]?.trim() || undefined : undefined;
   const token = agentKey ?? knownToken(io.env, relayUrl, opts.profile);
   if (isPeopleHarness(harnessId)) {
     // OpenClaw and Hermes: the check for requests from people, at the harness's hook (src/connect/people.ts).
     const installed = await connectPeople(
-      { env: io.env, stdout: io.stdout, transport: io.transport, which: io.hooks.which ?? (() => undefined), exec: io.hooks.exec, capture: io.hooks.capture, ask: io.hooks.ask, pluginSource: io.hooks.pluginSource },
+      {
+        env: io.env,
+        stdout: io.stdout,
+        transport: io.transport,
+        which: io.hooks.which ?? (() => undefined),
+        exec: io.hooks.exec,
+        capture: io.hooks.capture,
+        ask: io.hooks.ask,
+        pluginSource: io.hooks.pluginSource,
+        signIn: {
+          openUrl: io.hooks.openUrl,
+          sleep: io.hooks.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+          now: io.hooks.now ?? (() => new Date()),
+          hostname: io.hooks.hostname ?? (() => hostname()),
+        },
+      },
       { harness: harnessId, relayUrl, defaultUrl: DEFAULT_ACCOUNT_URL, token, plan: planEnv, dryRun: opts.dryRun, yes: opts.yes, lang },
     );
     if (opts.dryRun) {
@@ -180,7 +200,8 @@ export async function connect(io: ConnectIo, opts: ConnectOptions): Promise<void
     }
     // A key for a plugin (Founder Mode, F10): the check is what it is for, so connect ends on it. The
     // MCP sign-in is one optional line under it, never the last word of the command.
-    if (installed !== null && token?.startsWith(PLUGIN_KEY_PREFIX)) {
+    // No key given: connect used the plugin's own file or the browser sign-in, both keys for a plugin.
+    if (installed !== null && (token === undefined || token.startsWith(PLUGIN_KEY_PREFIX))) {
       out("pluginKeyDone", { mode: installed });
       out("pluginKeySignIn", { url: `${relayUrl}/app` });
       return;

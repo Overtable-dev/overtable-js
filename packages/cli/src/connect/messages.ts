@@ -35,7 +35,13 @@ const EN = {
   /** Founder Mode's words (people-launch, F10 follow-up): connect with a key for a plugin ends here. */
   pluginKeyDone: "The check is installed with your plugin key. Your agent is {mode}.",
   pluginKeySignIn: "Optional: for Overtable's own tools in your assistant too, sign in once at {url}.",
-  checkNoKey: "To check requests from people, Overtable needs a key for this agent: on its page in Overtable, press Make a key for a plugin, set OVERTABLE_AGENT_KEY to it and run connect again.",
+  checkNoKey: "To check requests from people, Overtable needs this agent's key: run npx overtable connect --harness openclaw (or hermes) and approve it in your browser.",
+  // The browser sign-in (env-zero, part 3: src/connect/sign-in.ts). The key is never printed.
+  signInStart: "Approve this agent in Overtable: open {url} and type the code {code}. It works for {minutes} minutes.",
+  signInApproved: "Approved for {agent}. The plugin's key goes in its own file and is never shown.",
+  signInDenied: "The sign-in was refused in Overtable. Nothing was installed; your agent works as before.",
+  signInExpired: "The code ended before it was approved. Nothing was installed; run connect again for a new code.",
+  signInBusy: "Overtable asks you to wait before a new sign-in. Nothing was installed; try again in a few minutes.",
   checkNoPlugin: "The Overtable plugin for {harness} is not on this machine, so requests from people are not checked yet.",
   checkWillInstall: "I will add Overtable's check for requests from people to {harness}. Its files go in {path}.",
   checkWillInstallApproved: "I will add Overtable's check for requests from people to OpenClaw and approve the plugin in OpenClaw for you: it adds one tool, confirm_identity, and asks for nothing else. Its files go in {path}.",

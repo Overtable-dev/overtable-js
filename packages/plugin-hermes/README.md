@@ -90,13 +90,12 @@ cp -r packages/plugin-hermes/overtable ~/.hermes/plugins/overtable
 hermes plugins enable overtable
 ```
 
-The key to use is a key for a plugin: on the agent's page in Overtable, press "Make a key for a
-plugin", confirm it is you, and copy it then (it is shown once). It only makes the plugin's calls,
-can turn the agent's rules on but never off, and stops when you revoke it, make a new one or
-disconnect the agent. `npx overtable connect` takes it from `OVERTABLE_AGENT_KEY`.
+The key is a key for a plugin: `npx overtable connect --harness hermes` gets it when you approve
+the agent in Overtable, and writes it to `~/.overtable/agent-key` (readable by its owner only:
+`chmod 600`); you never copy it. It only makes the plugin's calls, can turn the agent's rules on but
+never off, and stops when you revoke it, make a new one or disconnect the agent.
 
-The agent key is read from `OVERTABLE_AGENT_KEY` (removed from the environment once read), else
-from `~/.overtable/agent-key` (readable by its owner only: `chmod 600`). Never put it in Hermes's
+The plugin reads the key from that file. Never put it in Hermes's
 `config.yaml`. The marks are in `~/.overtable/tools.json`.
 
 Settings, in `~/.overtable/hermes.json` (all optional): `url`, `marks_file`, `channel_aliases`

@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { run } from "./run.js";
 import type { ConnectHooks } from "./connect/index.js";
+import { safeToOpen } from "./connect/sign-in.js";
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -47,6 +48,8 @@ const connectHooks: ConnectHooks = {
           }
         },
         openUrl: (url: string) => {
+          // Printed instead when it holds anything but letters, digits and .:/- (cmd /c start reads & | ^ %).
+          if (!safeToOpen(url)) return false;
           const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
           const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
           return spawnSync(opener, args, { stdio: "ignore" }).status === 0;

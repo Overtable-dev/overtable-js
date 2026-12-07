@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { run } from "../run.js";
 import type { HttpRequest, Transport } from "../transport.js";
 import type { ConnectHooks } from "./index.js";
-import { OPENCLAW_APPROVED_SURFACE, PEOPLE_CHECK_PATH, PEOPLE_ENFORCE_PATH, PEOPLE_MODE_PATH, PEOPLE_PLUGIN_PATH, TEST_OPERATION, cliPackageRoot, defaultPluginSource, openclawRecordedSurface, openclawSurface, openclawSurfaceApproved, type PeopleHarness } from "./people.js";
+import { OPENCLAW_APPROVED_SURFACE, PEOPLE_CHECK_PATH, PEOPLE_ENFORCE_PATH, PEOPLE_MODE_PATH, PEOPLE_PLUGIN_PATH, TEST_OPERATION, cliPackageRoot, defaultPluginSource, openclawRecordedSurface, openclawSurface, openclawSurfaceApproved, saveRelayAndKey, type PeopleHarness } from "./people.js";
+import { CONNECT_START_PATH, CONNECT_TOKEN_PATH, safeToOpen } from "./sign-in.js";
 import { starterOperationsModule, starterRulesYaml } from "./starter.js";
 
 /**
@@ -82,6 +83,36 @@ function relay(r: Relay = {}): { transport: Transport; calls: HttpRequest[] } {
   return { transport, calls };
 }
 
+/**
+ * The relay of the browser sign-in (env-zero, part 3): POST /v1/people/connect starts it, the polls answer
+ * pending `pending` times, then the key (or a refusal, or the end). The key it hands over then works as
+ * the agent's key on the people routes.
+ */
+function signInRelay(o: { key?: string; deviceCode?: string; userCode?: string; page?: string; pending?: number; denied?: boolean; expired?: boolean; start?: number; people?: Relay } = {}): { transport: Transport; calls: HttpRequest[] } {
+  const inner = relay(o.people);
+  const calls: HttpRequest[] = [];
+  const key = o.key ?? `otpk_${"s".repeat(43)}`;
+  let polls = 0;
+  const transport: Transport = async (req) => {
+    calls.push(req);
+    const path = new URL(req.url).pathname;
+    if (path === CONNECT_START_PATH) {
+      if (o.start) return { status: o.start, body: "{}" };
+      return { status: 200, body: JSON.stringify({ device_code: o.deviceCode ?? "d".repeat(43), user_code: o.userCode ?? "BCDF-GHJK", verification_uri: o.page ?? `${RELAY}/app/plugin`, expires_in: 600, interval: 5 }) };
+    }
+    if (path === CONNECT_TOKEN_PATH) {
+      polls += 1;
+      if (polls <= (o.pending ?? 0)) return { status: 400, body: JSON.stringify({ error: "authorization_pending" }) };
+      if (o.denied) return { status: 400, body: JSON.stringify({ error: "access_denied" }) };
+      if (o.expired) return { status: 400, body: JSON.stringify({ error: "expired_token" }) };
+      return { status: 200, body: JSON.stringify({ key, keyId: "ppk_1", agentName: "MalickBot" }) };
+    }
+    const auth = req.headers["authorization"];
+    return inner.transport(auth === `Bearer ${key}` ? { ...req, headers: { ...req.headers, authorization: `Bearer ${KEY}` } } : req);
+  };
+  return { transport, calls };
+}
+
 /** OpenClaw 2026.12.3's `plugins inspect overtable --json` after the install, trimmed to what connect reads. */
 function inspected(accepted: Record<string, string[]> = { tools: ["confirm_identity"], contracts: ["tools: confirm_identity"] }): string {
   const empty = { channels: [], providers: [], hooks: [], mcpServers: [], cliCommands: [], cliBackends: [], skills: [], dangerousConfigFlags: [] };
@@ -90,6 +121,7 @@ function inspected(accepted: Record<string, string[]> = { tools: ["confirm_ident
 
 function hooks(o: { bins?: string[]; status?: (cmd: string, args: string[]) => number; inspect?: { status: number; stdout: string } } = {}) {
   const ran: string[] = [];
+  const opened: string[] = [];
   const h: ConnectHooks = {
     which: (c) => ((o.bins ?? ["openclaw", "hermes"]).includes(c) ? `/usr/bin/${c}` : undefined),
     exec: (c, args) => {
@@ -101,8 +133,15 @@ function hooks(o: { bins?: string[]; status?: (cmd: string, args: string[]) => n
       return o.inspect ?? { status: 0, stdout: inspected() };
     },
     pluginSource: (h: PeopleHarness) => join(plugins, h),
+    // The browser sign-in: no real wait, and a machine name of the test's.
+    sleep: async () => {},
+    hostname: () => "build-box",
+    openUrl: (url) => {
+      opened.push(url);
+      return true;
+    },
   };
-  return { h, ran };
+  return { h, ran, opened };
 }
 
 async function cli(args: string[], o: { env?: NodeJS.ProcessEnv; hooks?: ConnectHooks; transport?: Transport; url?: string | null } = {}) {
@@ -317,14 +356,128 @@ describe("connect: when the check cannot be set up", () => {
     expect(existsSync(join(home, ".openclaw"))).toBe(false);
   });
 
-  it("without an agent key, sets up the rest and says what is missing; writes no Overtable file", async () => {
-    const r = relay();
+  it("without a key, signs in through the browser: a link and a code, the key collected once, written 0600 and never printed (env-zero, part 3)", async () => {
+    const pluginKey = `otpk_${"s".repeat(43)}`;
+    const deviceCode = "d".repeat(43);
+    const r = signInRelay({ key: pluginKey, deviceCode, pending: 1 });
+    const k = hooks();
+    const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport, hooks: k.h });
+    expect(res.code).toBe(0);
+    expect(paths(r.calls)).toEqual([CONNECT_START_PATH, CONNECT_TOKEN_PATH, CONNECT_TOKEN_PATH, PEOPLE_PLUGIN_PATH, PEOPLE_CHECK_PATH, PEOPLE_MODE_PATH]);
+    // The start says which tool and machine asked, with no key; the polls carry the device code only in their body.
+    const startCall = r.calls.find((c) => new URL(c.url).pathname === CONNECT_START_PATH)!;
+    expect(JSON.parse(startCall.body!)).toEqual({ harness: "hermes", host: "build-box" });
+    expect(startCall.headers["authorization"]).toBeUndefined();
+    for (const c of r.calls.filter((c) => new URL(c.url).pathname === CONNECT_TOKEN_PATH)) {
+      expect(c.url).toBe(`${RELAY}${CONNECT_TOKEN_PATH}`);
+      expect(JSON.parse(c.body!)).toEqual({ device_code: deviceCode });
+    }
+    // The link and the code; the browser opens the link, which never carries the code.
+    expect(res.out).toContain(`Approve this agent in Overtable: open ${RELAY}/app/plugin and type the code BCDF-GHJK. It works for 10 minutes.`);
+    expect(k.opened).toEqual([`${RELAY}/app/plugin`]);
+    expect(res.out).toContain("Approved for MalickBot. The plugin's key goes in its own file and is never shown.");
+    expect(readFileSync(ot("agent-key"), "utf8")).toBe(`${pluginKey}\n`);
+    expect(statSync(ot("agent-key")).mode & 0o777).toBe(0o600);
+    expect(res.out.trim().split("\n").at(-2)).toBe("The check is installed with your plugin key. Your agent is observing.");
+    for (const secret of [pluginKey, deviceCode]) expect(`${res.out}\n${res.err}`).not.toContain(secret);
+  });
+
+  it("a sign-in refused, ended, or not open on this account installs nothing; the agent works as before", async () => {
+    for (const [o, said] of [
+      [{ denied: true }, "The sign-in was refused in Overtable. Nothing was installed; your agent works as before."],
+      [{ expired: true }, "The code ended before it was approved. Nothing was installed; run connect again for a new code."],
+      [{ start: 404 }, "Overtable does not check requests from people on this account. Nothing else was installed; your agent works as before."],
+      [{ start: 429 }, "Overtable asks you to wait before a new sign-in. Nothing was installed; try again in a few minutes."],
+    ] as const) {
+      const r = signInRelay(o);
+      const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport });
+      expect(res.code).toBe(0);
+      expect(res.out).toContain(said);
+      expect(paths(r.calls).filter((p) => !p.startsWith(CONNECT_START_PATH))).toEqual([]);
+      expect(existsSync(join(home, ".overtable"))).toBe(false);
+    }
+  });
+
+  it("trusts no page on another address and no key of the wrong shape", async () => {
+    // A page on another address, or one with more after it (cmd metacharacters on Windows, review of #707 S3-2), is refused before anything is opened.
+    for (const o of [{ page: "https://evil.example.net/app/plugin" }, { page: `${RELAY}/app/plugin&calc` }, { key: "ot_not_a_plugin_key" }, { userCode: "AAAA-AAAA" }]) {
+      const r = signInRelay(o);
+      const k = hooks();
+      const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport, hooks: k.h });
+      expect(res.out).toMatch(/Overtable gave an answer I cannot read \(code 200\)/);
+      expect(res.out).not.toContain("evil.example.net");
+      expect(res.out).not.toContain("&calc");
+      expect(k.opened.filter((u) => u.endsWith("/app/plugin"))).toEqual(o.page || o.userCode ? [] : [`${RELAY}/app/plugin`]);
+      expect(existsSync(join(home, ".overtable", "agent-key"))).toBe(false);
+    }
+  });
+
+  it("opens only a page of letters, digits and .:/-: anything cmd /c start could read as a command is printed instead (review of #707, delta S3-1)", () => {
+    for (const ok of ["https://app.overtable.dev/app/plugin", "http://127.0.0.1:4317/app/plugin", "http://localhost:4317/app"]) expect(safeToOpen(ok)).toBe(true);
+    for (const bad of [`${RELAY}/app/plugin&calc`, `${RELAY}/app|x`, `${RELAY}/app^x`, `${RELAY}/%41`, `${RELAY}/app plugin`, `${RELAY}/app?x=1`, "file:///etc/passwd", "javascript:alert(1)"]) expect(safeToOpen(bad)).toBe(false);
+  });
+
+  it("writes the relay before the key, and removes a key of another relay first: a stop between leaves no key beside the wrong relay (review of #707, delta S3-2)", () => {
+    const plan = { env: { HOME: home }, home };
+    mkdirSync(join(home, ".overtable"), { recursive: true });
+    writeFileSync(ot("agent-key"), `otpk_${"o".repeat(43)}\n`, { mode: 0o600 });
+    writeFileSync(ot("people.json"), `${JSON.stringify({ url: "https://other.example.org" })}\n`, { mode: 0o600 });
+    // The relay's file cannot be written (a folder at its place): the stop comes before the new key, and the old one is gone.
+    rmSync(ot("people.json"));
+    mkdirSync(ot("people.json"));
+    writeFileSync(join(ot("people.json"), "x"), "");
+    expect(() => saveRelayAndKey(plan, RELAY, `otpk_${"n".repeat(43)}`)).toThrow();
+    expect(existsSync(ot("agent-key"))).toBe(false);
+    rmSync(ot("people.json"), { recursive: true });
+    saveRelayAndKey(plan, RELAY, `otpk_${"n".repeat(43)}`);
+    expect(JSON.parse(readFileSync(ot("people.json"), "utf8"))).toEqual({ url: RELAY });
+    expect(readFileSync(ot("agent-key"), "utf8")).toBe(`otpk_${"n".repeat(43)}\n`);
+  });
+
+  it("never sends the saved key to another relay than the one that issued it: a new sign-in there (review of #707, S3-1)", async () => {
+    const pluginKey = `otpk_${"r".repeat(43)}`;
+    mkdirSync(join(home, ".overtable"), { recursive: true });
+    writeFileSync(ot("agent-key"), `${pluginKey}\n`, { mode: 0o600 });
+    writeFileSync(ot("people.json"), `${JSON.stringify({ url: "https://other.example.org" })}\n`, { mode: 0o600 });
+    const fresh = `otpk_${"n".repeat(43)}`;
+    const r = signInRelay({ key: fresh });
     const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport });
     expect(res.code).toBe(0);
-    expect(res.out).toContain("press Make a key for a plugin, set OVERTABLE_AGENT_KEY");
-    expect(paths(r.calls)).toEqual([]);
-    expect(existsSync(join(home, ".overtable"))).toBe(false);
-    expect(existsSync(join(home, ".hermes", "config.yaml"))).toBe(true);
+    expect(r.calls.some((c) => c.headers["authorization"] === `Bearer ${pluginKey}`)).toBe(false);
+    expect(paths(r.calls).slice(0, 2)).toEqual([CONNECT_START_PATH, CONNECT_TOKEN_PATH]);
+    expect(readFileSync(ot("agent-key"), "utf8")).toBe(`${fresh}\n`);
+    expect(JSON.parse(readFileSync(ot("people.json"), "utf8"))).toEqual({ url: RELAY });
+  });
+
+  it("saves the collected key at once: a failure after it never loses a key that already ended the previous one (review of #707, S2)", async () => {
+    const pluginKey = `otpk_${"s".repeat(43)}`;
+    for (const people of [{ plugin: { status: 500 } }, { check: { status: 429 } }] as Relay[]) {
+      rmSync(join(home, ".overtable"), { recursive: true, force: true });
+      const r = signInRelay({ key: pluginKey, people });
+      const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport });
+      expect(res.out).toMatch(/Overtable gave an answer I cannot read \(code (500|429)\)/);
+      expect(readFileSync(ot("agent-key"), "utf8")).toBe(`${pluginKey}\n`);
+      expect(statSync(ot("agent-key")).mode & 0o777).toBe(0o600);
+      expect(JSON.parse(readFileSync(ot("people.json"), "utf8"))).toEqual({ url: RELAY });
+      // Run again: the saved key is reused, no new sign-in.
+      const again = signInRelay({ key: pluginKey });
+      await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: again.transport });
+      expect(paths(again.calls)[0]).toBe("/v1/people/mode");
+      expect(paths(again.calls)).not.toContain(CONNECT_START_PATH);
+      expect(`${res.out}\n${res.err}`).not.toContain(pluginKey);
+    }
+  });
+
+  it("run again, reuses the key in the plugin's file while Overtable accepts it: no new sign-in", async () => {
+    const pluginKey = `otpk_${"r".repeat(43)}`;
+    mkdirSync(join(home, ".overtable"), { recursive: true });
+    writeFileSync(ot("agent-key"), `${pluginKey}\n`, { mode: 0o600 });
+    writeFileSync(ot("people.json"), `${JSON.stringify({ url: RELAY })}\n`, { mode: 0o600 });
+    const r = signInRelay({ key: pluginKey });
+    const res = await cli(["connect", "--harness", "hermes", "--yes"], { env: { OVERTABLE_API_KEY: "" }, transport: r.transport });
+    expect(res.code).toBe(0);
+    expect(paths(r.calls)).toEqual([PEOPLE_MODE_PATH, PEOPLE_PLUGIN_PATH, PEOPLE_CHECK_PATH, PEOPLE_MODE_PATH]);
+    expect(res.out).not.toContain("Approve this agent");
   });
 
   it("a dry run writes nothing and calls nothing of the people check", async () => {

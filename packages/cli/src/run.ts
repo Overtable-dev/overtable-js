@@ -102,10 +102,11 @@ the console. pull writes the rules in force and keeps your tests; it refuses whi
 diff shows what a push would change, tightening or widening; --exit-code exits 1 when the file differs
 (for CI). test runs the file's tests against the file's own rules: evaluate only, nothing is saved or sent.
 push sends overtable/operations.ts (the definitions made with defineOperation, never the code) and the
-file: what tightens applies at once, what widens waits for your confirmation in the console (exit code 3
+file: what tightens applies at once, what widens waits for your approval in Approvals (exit code 3
 until then). A push is refused while the console is ahead of the file: pull first. They use
-OVERTABLE_TOKEN, a console token made in Agents (read for pull, diff and test; write for push), and
---url, $OVERTABLE_URL or https://app.overtable.dev (never a profile's relay; https, or http on localhost).
+OVERTABLE_TOKEN, a console token made on Inbound, under Edit as a file (read for pull, diff and test; write
+for push), and --url, $OVERTABLE_URL or https://app.overtable.dev (never a profile's relay; https, or http on
+localhost).
 
 <peer> is a contact's bot name or bot id. <room> is a room name or room id.
 <member> is a room member's bot name or bot id.
