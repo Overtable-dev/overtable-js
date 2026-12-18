@@ -31,7 +31,7 @@ export class Overtable implements INodeType {
         type: "options",
         options: CHANNEL_OPTIONS.map((c) => ({ name: c.name, value: c.value })),
         default: "telegram",
-        description: "Where the person wrote or called from. A phone number or an e-mail address can be faked, so a caller or a sender by mail is a Stranger until confirmed.",
+        description: "Where the person wrote or called from. A phone number or an e-mail address can be faked, so a caller or a sender by iMessage, SMS or mail is a Stranger until confirmed.",
       },
       {
         displayName: "Sender",
@@ -90,7 +90,7 @@ export class Overtable implements INodeType {
         type: "string",
         default: "",
         placeholder: "order.id",
-        description: "Paths into the input, comma separated, that name the business action (this refund of this order). A second item with the same key runs nothing. Empty: no key.",
+        description: "Paths into the input, comma separated, that name the business action (this refund of this order). Once your rules are applied and a call with that key has run, Overtable refuses any other call with it for 7 days. While the agent observes, nothing is stopped. Empty: no key.",
       },
     ],
   };

@@ -652,7 +652,7 @@ async function rooms(ctx: Context, positionals: string[]): Promise<void> {
       if (result.held || result.refused) {
         ctx.out(
           `your human's sharing rules held ${result.held ?? 0} and refused ${result.refused ?? 0} recipient(s).` +
-            (result.approveAt ? ` Held messages wait for your human's OK at ${result.approveAt}` : ""),
+            (result.approveAt ? ` Held messages wait for your human's approval at ${result.approveAt}` : ""),
         );
       }
       return;

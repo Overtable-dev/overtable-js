@@ -15,8 +15,8 @@
  *
  * Safe by construction: an own method no rule answers waits for the owner (`default.<name>`), an
  * amount is in the format `amount` (decimal text such as "38.00"), so any other text is refused
- * before a rule on every path, an amount left out meets every refusal that reads one, and the most
- * restrictive rule wins. So removing or commenting a line here never lets more through than the line did.
+ * before a rule on every path, an amount left out turns every refusal that reads one into a wait
+ * for the owner (#866), and the most restrictive rule wins. So removing or commenting a line here never lets more through than the line did.
  */
 
 export const STARTER_DIR = "overtable";
@@ -60,8 +60,28 @@ export interface StarterRule {
 export const STARTER_RULES: readonly StarterRule[] = [
   {
     n: 1,
+    name: "A person takes over",
+    sentence: "A complaint, an emergency, a question about money or \"a person, please\" goes to you, and your agent says so.",
+    state: "on",
+    blocks: [
+      {
+        yaml: [
+          "- id: handover_to_a_person",
+          "  title: A person takes over",
+          "  operation: handover.ask",
+          "  fields:",
+          "    - { path: reason, op: in, value: [money, complaint, emergency, asked_for_a_person] }",
+          "  outcome: escalate",
+          "  escalate: { to: owner, ttlMinutes: 15 }",
+          "  mode: enforce",
+        ],
+      },
+    ],
+  },
+  {
+    n: 2,
     name: "Money has limits",
-    sentence: "People you know get a small refund right away; a large one, or one with no clear amount, is refused.",
+    sentence: "People you know get a small refund right away; a large one is refused, and one with no clear amount waits for you.",
     where: "The limit is for one refund, not a total: once enforced, the same person can ask for a small refund again, so keep the small limit low.",
     state: "on",
     blocks: [
@@ -102,26 +122,6 @@ export const STARTER_RULES: readonly StarterRule[] = [
           "    - { path: currency, op: eq, value: EUR }",
           "  outcome: escalate",
           "  escalate: { to: owner, ttlMinutes: 60 }",
-          "  mode: enforce",
-        ],
-      },
-    ],
-  },
-  {
-    n: 2,
-    name: "A person takes over",
-    sentence: "A complaint, an emergency, a question about money or \"a person, please\" goes to you, and your agent says so.",
-    state: "on",
-    blocks: [
-      {
-        yaml: [
-          "- id: handover_to_a_person",
-          "  title: A person takes over",
-          "  operation: handover.ask",
-          "  fields:",
-          "    - { path: reason, op: in, value: [money, complaint, emergency, asked_for_a_person] }",
-          "  outcome: escalate",
-          "  escalate: { to: owner, ttlMinutes: 15 }",
           "  mode: enforce",
         ],
       },
@@ -230,8 +230,8 @@ export const STARTER_RULES: readonly StarterRule[] = [
   {
     n: 7,
     name: "One action runs once",
-    sentence: "The same refund for the same order runs once, even if your agent asks twice.",
-    where: "Not a line of this file: it is the \"key\" of a tool's mark in ../tools.json, the fields that name the action, such as \"key\": [\"order_id\"].",
+    sentence: "The same refund for the same order runs once in 7 days, even if your agent asks twice.",
+    where: "Not a line of this file: it is the \"key\" of a tool's mark in ../tools.json, the fields that name the action, such as \"key\": [\"order_id\"]. This works once your rules are applied (`npx overtable enforce`). While the agent observes, nothing is stopped. If the tool reports an error, the key can be used again: check before you run it a second time.",
     state: "on",
     blocks: [],
   },
@@ -260,9 +260,8 @@ export const STARTER_RULES: readonly StarterRule[] = [
 
 /**
  * The file's own tests, run by `overtable test` once the methods are pushed. Only cases the
- * console's evaluation and the check for people decide alike: an amount that is missing is refused
- * by the check for people (the stricter reading), which `overtable test` does not model, so that
- * case is tested in this repository against the check itself; an amount that is not decimal text is
+ * console's evaluation and the check for people decide alike: an amount that is missing waits for
+ * the owner (#866), and that case is tested in this repository against the check itself; an amount that is not decimal text is
  * refused before any rule, everywhere.
  */
 export const STARTER_TESTS: readonly string[] = [
@@ -391,18 +390,8 @@ const DONE = shape({ done: { type: "boolean" } });
 
 export const STARTER_OPERATIONS: readonly StarterOperation[] = [
   {
-    export: "refund",
-    note: "Rule 1 reads amount and currency. The amount is text, such as \"38.00\".",
-    definition: { name: "money.refund", title: "Order refund", about: "Money sent back for an order.", direction: "inbound", effect: "acts", request: shape({ ...money, order: text(40) }), response: DONE, ruleFields: ["amount", "currency"], answeredBy: "agent" },
-  },
-  {
-    export: "discount",
-    note: "Rule 6: a discount waits for your approval.",
-    definition: { name: "money.discount", title: "Price discount", about: "A price lowered for one person.", direction: "inbound", effect: "acts", request: shape({ ...money, order: text(40) }), response: DONE, ruleFields: ["amount", "currency"], answeredBy: "agent" },
-  },
-  {
     export: "handover",
-    note: "Rule 2: your agent asks for a person, with one reason from the list.",
+    note: "Rule 1: your agent asks for a person, with one reason from the list.",
     definition: {
       name: "handover.ask",
       title: "Handover request",
@@ -414,6 +403,16 @@ export const STARTER_OPERATIONS: readonly StarterOperation[] = [
       ruleFields: ["reason"],
       answeredBy: "agent",
     },
+  },
+  {
+    export: "refund",
+    note: "Rule 2 reads amount and currency. The amount is text, such as \"38.00\".",
+    definition: { name: "money.refund", title: "Order refund", about: "Money sent back for an order.", direction: "inbound", effect: "acts", request: shape({ ...money, order: text(40) }), response: DONE, ruleFields: ["amount", "currency"], answeredBy: "agent" },
+  },
+  {
+    export: "discount",
+    note: "Rule 6: a discount waits for your approval.",
+    definition: { name: "money.discount", title: "Price discount", about: "A price lowered for one person.", direction: "inbound", effect: "acts", request: shape({ ...money, order: text(40) }), response: DONE, ruleFields: ["amount", "currency"], answeredBy: "agent" },
   },
   {
     export: "privateDetails",

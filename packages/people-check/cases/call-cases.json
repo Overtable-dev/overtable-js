@@ -1,0 +1,95 @@
+{
+  "about": "The very call (digest.ts, exactCallId; people_check.py, exact_call_id): one tool call written in one or more ways, and its id. Two cases never share an id. Replayed by the TypeScript core (src/call-cases.test.ts) and by the Python port (packages/plugin-hermes/tests/test_call_cases.py).",
+  "cases": [
+    {
+      "name": "the same call, its keys in another order and its numbers written otherwise",
+      "tool": "refund_order",
+      "params": [
+        {"amount":50,"currency":"EUR","order":{"id":"1042","line":1}},
+        {"order":{"line":1.0,"id":"1042"},"currency":"EUR","amount":50.0},
+        {"currency":"EUR","amount":5e1,"order":{"id":"1042","line":1}}
+      ],
+      "id": "cf51955bd86b2fc09a15aec18403f8ee88b1838b2049050b701bbe1597df3b3c"
+    },
+    {
+      "name": "another order",
+      "tool": "refund_order",
+      "params": [
+        {"amount":50,"currency":"EUR","order":{"id":"1041","line":1}}
+      ],
+      "id": "9971dab29f87cf1eb07ce9ea289967fd5e0d8d5aec49a81ee0599d27f91a14f0"
+    },
+    {
+      "name": "the amount as text",
+      "tool": "refund_order",
+      "params": [
+        {"amount":"50","currency":"EUR","order":{"id":"1042","line":1}}
+      ],
+      "id": "89a3dfeab336a4541e13e76e2f8e52984131c41684d4be4d83a0b62b1cb9231e"
+    },
+    {
+      "name": "an extra space",
+      "tool": "refund_order",
+      "params": [
+        {"amount":50,"currency":"EUR ","order":{"id":"1042","line":1}}
+      ],
+      "id": "da5c2351186af2b6d0074b6b9a850a58f9bc8183dddab5c0f9f94bcfae5015b0"
+    },
+    {
+      "name": "a field left empty",
+      "tool": "refund_order",
+      "params": [
+        {"amount":50,"currency":"EUR","order":{"id":"1042","line":1},"note":null}
+      ],
+      "id": "8a0fff70470c8d8511f0f1f0f66bbecaaad80d1c6b6e777cdfe4a1502e2468bd"
+    },
+    {
+      "name": "another tool, the same parameters",
+      "tool": "refund_order_now",
+      "params": [
+        {"amount":50,"currency":"EUR","order":{"id":"1042","line":1}}
+      ],
+      "id": "efa911b8a2b84f01214fea121d6abe252b46a9b5cdc6f144596ed4c00a9051be"
+    },
+    {
+      "name": "no parameter",
+      "tool": "my_orders",
+      "params": [
+        {}
+      ],
+      "id": "879a3db390a43596da4a4eed0c0d93bd2bf872bb4ee5431f2456516cdb6903ad"
+    },
+    {
+      "name": "lists keep their order",
+      "tool": "tag",
+      "params": [
+        {"tags":["a","b",[1,true,false,null]]}
+      ],
+      "id": "dee6818a5e54d8ae835f6c009df0b753129e4751d855a4827e47903e814fbe58"
+    },
+    {
+      "name": "the same list, another order",
+      "tool": "tag",
+      "params": [
+        {"tags":["b","a",[1,true,false,null]]}
+      ],
+      "id": "86785fcbce878bef38891590a835cba6114e33cc9da272f54bb3dd8df95c6834"
+    },
+    {
+      "name": "numbers: small, large, negative zero, many digits",
+      "tool": "n",
+      "params": [
+        {"a":0.1,"b":1e21,"c":1e-7,"d":-0.0,"e":0.30000000000000004,"f":9007199254740991,"g":123456789012345680000}
+      ],
+      "id": "44c553ec98570880d9d7f97f63059e6218896bd98f1db7b3ae81965ba1c5c059"
+    },
+    {
+      "name": "text: accents, a composed letter is not the decomposed one, emoji, quotes, a line break, controls",
+      "tool": "t",
+      "params": [
+        {"é":"caf\u00e9","e\u0301":"cafe\u0301","\ud83d\ude00":"\ud83d\udc4d","\uffff":"x","q":"\"\\/","n":"a\nb\u0001\u007f\u2028"}
+      ],
+      "id": "39c2bec0f5fa45ae4e41a5c8e74dff587a9ac3da7f8c9f10c6bf52c64719c424"
+    }
+  ]
+}

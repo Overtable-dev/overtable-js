@@ -171,8 +171,9 @@ number's server. Vapi sends no credential when "the server URL comes from the AP
 the API call, or every request is a 401.
 
 A Bearer token does not bind a request to a time: a captured request can be sent again. Give every
-tool that must not happen twice a run-once key in its mark (`"key": [...]`); the check then answers
-the second call that it was done already, and nothing runs again.
+tool that must not happen twice a run-once key in its mark (`"key": [...]`). Once your rules are applied and a
+call with that key has run, Overtable refuses any other call with it for 7 days. While the agent observes,
+nothing is stopped. After those 7 days, the same request sent again is checked as a new one, and can run.
 
 ### Before relying on it (owner steps)
 

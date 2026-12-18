@@ -53,9 +53,29 @@ npx overtable enforce               # later: the agent's rules decide
 
 `connect` prints a link and a short code. Open the link, sign in, type the code and approve the agent (Overtable asks you to confirm it is you). `connect` then gets the agent's key for a plugin itself: you never copy it, and it is never printed. The link never carries the code, so approve only a code your own terminal shows. Run again later, `connect` reuses the key while Overtable accepts it.
 
+To update the plugin, run the same command from the latest version, with the options you used the first time (such as `--hermes-profile <name>` or `--url`), then restart OpenClaw or Hermes: until the restart, the earlier plugin keeps running. Updating the package alone does not change the plugin. Your rules file and `~/.overtable/tools.json` are left as they are.
+
+```sh
+npx overtable@latest connect --harness openclaw   # or --harness hermes
+```
+
+Give a `key` to every tool that must not run twice, in `~/.overtable/tools.json`, then restart:
+
+```json
+{
+  "refund_order": {
+    "operation": "money.refund",
+    "fields": { "amount": "amount", "currency": "currency" },
+    "key": ["order_id"]
+  }
+}
+```
+
+Here the agent's tool is `refund_order`, and `money.refund` is the refund operation of the starter rules, sent with them by `npx overtable push`. If you have rules of your own, keep your own operation and fields, and add only the `key`. `key` is a list of the tool's own parameter names, here the order's id. Once your rules are applied (`npx overtable enforce`) and a call with that key has run, Overtable refuses any other call with it for 7 days. While the agent observes, nothing is stopped. Check each name: one that the tool does not send gives every call the same key, so one call that runs blocks all the others. If the plugin cannot read the file, it refuses every request that is not local, even while the agent observes.
+
 `connect` registers the agent (a new agent starts observing: nothing is blocked, Overtable records what would have happened), writes the key to `~/.overtable/agent-key` (readable by you only), leaves eight starter rules and the marks file if there are none, and installs the plugin that ships inside this package: the OpenClaw plugin (`plugins/openclaw`) through `openclaw plugins install`, or the Hermes plugin (`plugins/hermes`) copied to `~/.hermes/plugins/overtable`. Nothing else is fetched.
 
-For OpenClaw, `connect` says it will add the check "and approve the plugin in OpenClaw for you: it adds one tool, confirm_identity, and asks for nothing else." It passes `--accept-capabilities` only while the plugin declares exactly that tool. If a version declares more, `connect` lists it, asks you once more (`--yes` does not answer that question), and without your yes sets up nothing (no registration, no file, no install) and prints the command to review it in OpenClaw yourself. After the install, `connect` reads what OpenClaw recorded as approved (`openclaw plugins inspect overtable --json`); if it is anything but what you approved, it uninstalls the plugin at once and stops. The agent stays registered and its files stay, but requests from people are not checked; an agent that was enforcing has its tools on channels refused until the plugin is installed. If Overtable does not check people on this account, or refuses the key, nothing is installed. `enforce` switches the agent from observing to enforcing.
+For OpenClaw, `connect` says it will add the check "and approve the plugin in OpenClaw for you: it adds one tool, confirm_identity, and asks for nothing else." It passes `--accept-capabilities` only while the plugin declares exactly that tool. If a version declares more, `connect` lists it, asks you once more (`--yes` does not answer that question), and without your approval sets up nothing (no registration, no file, no install) and prints the command to review it in OpenClaw yourself. After the install, `connect` reads what OpenClaw recorded as approved (`openclaw plugins inspect overtable --json`); if it is anything but what you approved, it uninstalls the plugin at once and stops. The agent stays registered and its files stay, but requests from people are not checked; an agent that was enforcing has its tools on channels refused until the plugin is installed. If Overtable does not check people on this account, or refuses the key, nothing is installed. `enforce` switches the agent from observing to enforcing.
 
 ## Your rules as code
 
@@ -74,19 +94,30 @@ A rule in the file:
 ```yaml
 base: r_0042          # the revision of the console this file was pulled from
 rules:
+  - id: long_meetings
+    title: Meetings longer than two hours are refused
+    operation: request.slot
+    direction: outbound
+    fields:
+      - { path: durationMinutes, op: gt, value: 120 }
+    outcome: deny
+    mode: enforce
   - id: quote_over_2000
-    title: Quotes over 2000 wait
+    title: Quotes over 2000 are refused
     operation: request.quote
     direction: outbound
     fields:
       - { path: amount, op: gt, value: 2000 }
-    outcome: escalate
-    escalate: { to: owner, ttlMinutes: 240 }
+    outcome: deny
     mode: enforce
 tests:
-  - name: a big quote waits
+  - name: a three-hour meeting is refused
+    given: { operation: request.slot, from: contacts, params: { when: "2030-01-15T14:00:00+01:00", durationMinutes: 180 } }
+    expect: deny
+    by: long_meetings
+  - name: a big quote is refused
     given: { operation: request.quote, from: contacts, params: { title: Audit, amount: "2400", currency: EUR } }
-    expect: escalate
+    expect: deny
     by: quote_over_2000
 ```
 

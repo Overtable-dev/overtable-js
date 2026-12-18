@@ -453,6 +453,15 @@ describe("people-check guard: what cannot be checked", () => {
     expect(await guard.decide(outsider({ who: { channel: "__proto__", sender: SENDER, owner: false } }))).toMatchObject({ basis: "unreadable" });
   });
 
+  it("photon: refused and never sent under its own name; aliased to imessage, it is sent as imessage", async () => {
+    const own = setup([answer()]);
+    expect(await own.guard.decide(outsider({ who: { channel: "photon", sender: SENDER, owner: true } }))).toMatchObject({ action: "refuse", basis: "unreadable" });
+    expect(own.sent).toHaveLength(0);
+    const aliased = setup([answer()], { channelAliases: { photon: "imessage" } });
+    await aliased.guard.decide(outsider({ who: { channel: "photon", sender: SENDER, owner: false } }));
+    expect((aliased.sent[0]!.body.who as Record<string, unknown>).channel).toBe("imessage");
+  });
+
   it("a value no rule can read refuses the outsider instead of being dropped", async () => {
     const { guard, sent } = setup([]);
     for (const amount of [{ v: 38 }, [38], "9".repeat(201), Number.NaN, true]) {

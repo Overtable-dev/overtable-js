@@ -26,6 +26,8 @@ export const PEOPLE_RESULT_PATH = "/v1/people/check/result";
 export const PEOPLE_VERIFY_PATH = "/v1/people/verify";
 export const PEOPLE_VERIFY_CONFIRM_PATH = "/v1/people/verify/confirm";
 
+/** The channels anyone can write a sender on: there a code confirms one exact call, named by its check. */
+export const CLAIMED_CHANNELS: ReadonlySet<string> = new Set(["imessage", "phone", "sms", "mail"]);
 /** The channels the relay recognises a sender on. A channel outside the list cannot be checked. */
 export const PEOPLE_CHANNELS = ["telegram", "whatsapp", "signal", "discord", "slack", "imessage", "phone", "sms", "mail"] as const;
 export type PeopleChannel = (typeof PEOPLE_CHANNELS)[number];

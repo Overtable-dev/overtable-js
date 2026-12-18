@@ -198,6 +198,27 @@ def action_key(operation: str, parts: Optional[dict]) -> Optional[str]:
     return sha256_hex(canonical_json({"v": 1, "kind": "key", "operation": operation, "parts": parts}))
 
 
+def action_id(operation: str, parts: Optional[dict], params: dict) -> str:
+    """What makes two calls the same action, for the plugin's own memory: the key the builder named, else the
+    operation with every parameter. Never sent. See the TypeScript core's actionId."""
+    key = action_key(operation, parts)
+    if key is not None:
+        return key
+    text = canonical_json({"v": 1, "kind": "action", "operation": operation, "params": params})
+    if js_len(text) > MAX_CALL_JSON:
+        raise NotCanonical("too large")
+    return sha256_hex(text)
+
+
+def exact_call_id(tool: str, params: dict) -> str:
+    """What makes two calls the very same call, for the plugin's own memory: the tool and every parameter, the key
+    ignored (second attack review of #917, P5). Never sent. See the TypeScript core's exactCallId."""
+    text = canonical_json({"v": 1, "kind": "exact", "tool": tool, "params": params})
+    if js_len(text) > MAX_CALL_JSON:
+        raise NotCanonical("too large")
+    return sha256_hex(text)
+
+
 def owner_digest(channel: str, sender: str) -> str:
     return sha256_hex("overtable-owner\n" + channel + "\n" + sender)
 
@@ -433,6 +454,8 @@ def report_result(url: str, agent_key: str, check: str, failed: bool, result: An
 # The TypeScript core's packages/people-check/src/confirm.ts, word for word; the shared cases in
 # packages/people-check/cases/confirm-cases.json are replayed by both.
 
+# The channels anyone can write a sender on: there a code confirms one exact call, named by its check.
+CLAIMED_CHANNELS = ("imessage", "phone", "sms", "mail")
 PEOPLE_VERIFY_PATH = "/v1/people/verify"
 PEOPLE_VERIFY_CONFIRM_PATH = "/v1/people/verify/confirm"
 CONFIRM_TOOL = "confirm_identity"
@@ -455,10 +478,17 @@ CONFIRM_SCHEMA = {
 CONFIRM_SAY = {
     "sent": "If this person has a confirmed email on file, a code was sent there. Ask them to reply with it, and say that if nothing arrives in a few minutes, they can't be confirmed this way. Do not say which address.",
     "cannot": "This person can't be confirmed here. Say so kindly; nothing is done.",
+    # The last call ran because the agent observes: "nothing is done" would not be true.
+    "cannotRan": "This person can't be confirmed here. Say so kindly. The call has already run: don't run it again, and don't say it was refused.",
     "confirmed": "Confirmed. You can go on.",
+    "confirmedOnce": "Confirmed for this request only. Make the same call again, with nothing changed.",
     "wrong": "That code didn't work. Ask the person to check it, or offer to send a new one.",
     "unavailable": "This can't be done right now. Ask the person to try again in a little while; nothing has been done.",
 }
+# On mail, what follows a confirmation: see MAIL_ANSWER_SAY in packages/people-check/src/confirm.ts.
+MAIL_ANSWER_SAY = {"before": " Send the answer only to ", "unnamed": "the address you sent as sender", "after": ", never to a Reply-To or a Cc."}
+# A plain address, ASCII only: no display name, quote, space or line break can be part of it.
+_PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,24}")
 _VERIFICATION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # "Keep what you had": the reference a use of the tool leaves unchanged.
 _KEEP = object()
@@ -541,8 +571,23 @@ def _post_json(url: str, agent_key: str, body: dict, timeout_ms: int, post: Post
         return {"ok": False, "failure": "malformed"}
 
 
-def confirm_identity(url: str, agent_key: str, who: dict, args: Any, operation: Optional[str], verification: Optional[str], timeout_ms: int, post: Post) -> dict:
-    """One use of the tool: {"say", "verification" (a new reference, None to forget it, or _KEEP), "log"}. Never raises."""
+def mail_answer_say(sender: str) -> str:
+    """The sentence on mail. Whoever sent the mail wrote its sender, and the agent reads this: the address is
+    named only when it is a plain one, in lower case, as the relay reads it; anything else is never repeated."""
+    plain = len(sender) <= 254 and sender.find("@") <= 64 and _PLAIN_ADDRESS.fullmatch(sender) is not None
+    return MAIL_ANSWER_SAY["before"] + (sender.lower() if plain else MAIL_ANSWER_SAY["unnamed"]) + MAIL_ANSWER_SAY["after"]
+
+
+def _check_ok(v: Any) -> bool:
+    return isinstance(v, str) and v.startswith("pc_") and _VERIFICATION.fullmatch(v[3:]) is not None
+
+
+def confirm_identity(url: str, agent_key: str, who: dict, args: Any, operation: Optional[str], verification: Optional[str], timeout_ms: int, post: Post, check: Optional[str] = None, ran: Any = False) -> dict:
+    """One use of the tool: {"say", "verification" (a new reference, None to forget it, or _KEEP), "log"}. Never raises.
+    ``check`` is the operation's check (pc_...): what a code is for on imessage, phone, sms and mail, where anyone can write the sender,
+    when it is asked and when it is read back. ``ran``: the last call ran because
+    the agent observes (ran_observing), so there is no call left to confirm, on any channel; "other" when
+    the code is for another call than the one that ran: refused the same, without saying that the call has run."""
     a = args if isinstance(args, dict) else {}
     code = code_text(a.get("code"))
     step = "send" if code is None else "code"
@@ -554,6 +599,9 @@ def confirm_identity(url: str, agent_key: str, who: dict, args: Any, operation: 
         return "cannot" if failure == "http_404" else "unavailable"
 
     try:
+        # Before anything else, on every channel: after "You can go on." the agent would make the call that ran again.
+        if ran is True or ran == "other":
+            return out("cannot" if ran == "other" else "cannotRan", "no_operation")
         channel = who.get("channel") if isinstance(who, dict) else None
         if not isinstance(channel, str) or channel not in PEOPLE_CHANNELS:
             return out("cannot", "no_channel")
@@ -562,23 +610,36 @@ def confirm_identity(url: str, agent_key: str, who: dict, args: Any, operation: 
         if not sender or js_len(sender) > LIMITS["sender"] or not SENDER.fullmatch(sender):
             return out("cannot", "no_sender")
         w = {"channel": channel, "sender": sender}
+        claimed = channel in CLAIMED_CHANNELS
+        # On those channels a code is for one call, to be made again once: with none left to make, nothing is asked or read back.
+        no_call = claimed and not _check_ok(check)
 
         if code is not None:
             if not _verification_ok(verification):
                 return out("wrong", "no_request")
+            if no_call:
+                return out("cannot", "no_operation")
             res = _post_json(verify_confirm_url(url), agent_key, {"verification": verification, "who": w, "code": code}, timeout_ms, post)
             if not res["ok"]:
                 return out(failed(res["failure"]), res["failure"])
             body = res["body"]
-            return out("confirmed", None, None) if isinstance(body, dict) and body.get("confirmed") is True else out("wrong", None)
+            if not (isinstance(body, dict) and body.get("confirmed") is True):
+                return out("wrong", None)
+            done = out("confirmedOnce" if claimed else "confirmed", None, None)
+            if channel == "mail":
+                done["say"] += mail_answer_say(sender)
+            return done
 
-        if operation is None:
+        if operation is None or no_call:
             return out("cannot", "no_operation")
         person = person_name(a.get("person"))
         body = {"who": w}
         if person is not None:
             body["person"] = person
         body["what"] = {"operation": operation}
+        # Sent only where the relay needs it, so a relay that does not know the field answers the other channels as before.
+        if claimed:
+            body["check"] = check
         res = _post_json(verify_url(url), agent_key, body, timeout_ms, post)
         if not res["ok"]:
             return out(failed(res["failure"]), res["failure"])
@@ -588,6 +649,15 @@ def confirm_identity(url: str, agent_key: str, who: dict, args: Any, operation: 
         return out("sent", None, ref)
     except Exception:
         return out("unavailable", "network")
+
+
+_OBSERVING = frozenset(("observed", "unread_observed", "off_observed", "observing_unchecked"))
+
+
+def ran_observing(d: dict) -> bool:
+    """The tool ran because the agent observes, whatever the rules say. A code must never lead to that call being
+    made again, so the plugin forgets the check it kept for confirm_identity. See the TypeScript core's ranObserving."""
+    return d.get("action") == "run" and d.get("basis") in _OBSERVING
 
 
 def read_answer(data: Any) -> Optional[dict]:
@@ -958,7 +1028,8 @@ class Guard:
         return t - at <= self.state_max_age_ms and at <= t + 60_000
 
     def _confirmed_owner(self, who: dict, channel: Optional[str], state: dict) -> bool:
-        if who.get("owner") is not True or channel is None:
+        # On a channel anyone can claim, Overtable never confirms an owner: one kept from before is not believed (review of #918, F1).
+        if who.get("owner") is not True or channel is None or channel in CLAIMED_CHANNELS:
             return False
         sender = sender_id(who.get("sender"))
         if sender is None:
@@ -1128,13 +1199,29 @@ class Guard:
         except Exception:
             return None
 
-    def confirm(self, who: dict, args: Any, operation: Optional[str], verification: Optional[str]) -> dict:
+    def action_of(self, tool: str, params: Any) -> Optional[str]:
+        """What tells one action from another in the plugin's memory (action_id), or None when the call cannot be read. Never raises, never sent."""
+        try:
+            params = params if isinstance(params, dict) else {}
+            mapped = map_tool_call(self.marks, tool, params)
+            return action_id(mapped["operation"], mapped["key_parts"], params) if mapped.get("ok") else None
+        except Exception:
+            return None
+
+    def call_of(self, tool: str, params: Any) -> Optional[str]:
+        """The very call, its tool and every parameter (exact_call_id), or None when it cannot be read. Never raises, never sent."""
+        try:
+            return exact_call_id(tool, params if isinstance(params, dict) else {})
+        except Exception:
+            return None
+
+    def confirm(self, who: dict, args: Any, operation: Optional[str], verification: Optional[str], check: Optional[str] = None, ran: Any = False) -> dict:
         """One use of the model's tool confirm_identity (Founder Mode, F5): the channel read through the check's aliases. Never raises."""
         try:
             raw = who.get("channel") if isinstance(who, dict) else None
             channel = self._channel_of(raw) if isinstance(raw, str) else None
             sender = who.get("sender") if isinstance(who, dict) else None
-            return confirm_identity(self.url, self.agent_key, {"channel": channel, "sender": sender}, args, operation, verification, self.timeout_ms, self.post)
+            return confirm_identity(self.url, self.agent_key, {"channel": channel, "sender": sender}, args, operation, verification, self.timeout_ms, self.post, check, ran)
         except Exception:
             return {"say": CONFIRM_SAY["unavailable"], "verification": _KEEP, "log": {"event": "confirm", "step": "send", "said": "unavailable", "failure": "network"}}
 

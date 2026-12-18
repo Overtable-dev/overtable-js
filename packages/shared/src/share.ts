@@ -238,3 +238,54 @@ export function shareCarryNotice(category: ShareCategory): string {
     `your human's rules for ${category} apply.`
   );
 }
+
+/** Most bytes a file of a file share may declare (FILE_SHARES, scenario 7): 20 MB. */
+export const FILE_SHARE_MAX_BYTES = 20 * 1024 * 1024;
+
+/** One file of a file share: every field a receipt and a check need. */
+export interface ShareFile {
+  name: string;
+  mediaType: string | null;
+  sizeBytes: number;
+  sha256: string;
+  url: string;
+}
+
+/**
+ * The files of a documents share when every item is complete (name, sizeBytes, sha256 and an https
+ * url), in the payload's order: a file share. Null for any other share, or when one item lacks a
+ * size, a SHA-256 or a link: that share goes as a list of names, with no receipt.
+ */
+export function shareFilesOf(category: string, payload: unknown): ShareFile[] | null {
+  if (category !== "documents" || !payload || typeof payload !== "object") return null;
+  const items = (payload as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const files: ShareFile[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") return null;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.name !== "string" || typeof item.sizeBytes !== "number" || typeof item.sha256 !== "string" || typeof item.url !== "string") return null;
+    if (!/^[a-f0-9]{64}$/.test(item.sha256) || !item.url.startsWith("https://")) return null;
+    files.push({ name: item.name, mediaType: typeof item.mediaType === "string" ? item.mediaType : null, sizeBytes: item.sizeBytes, sha256: item.sha256, url: item.url });
+  }
+  return files;
+}
+
+/** What each item of a documents share declares, complete or not: its name, its size and its SHA-256 when given. */
+export function shareDeclaredItems(category: string, payload: unknown): Array<{ name: string; sizeBytes: number | null; sha256: string | null }> {
+  if (category !== "documents" || !payload || typeof payload !== "object") return [];
+  const items = (payload as { items?: unknown }).items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    return [{ name: String(item.name ?? ""), sizeBytes: typeof item.sizeBytes === "number" ? item.sizeBytes : null, sha256: typeof item.sha256 === "string" ? item.sha256 : null }];
+  });
+}
+
+/** True when a documents share names at least one link: it then waits for the owner by default (FILE_SHARES). */
+export function shareCarriesLink(category: string, payload: unknown): boolean {
+  if (category !== "documents" || !payload || typeof payload !== "object") return false;
+  const items = (payload as { items?: unknown }).items;
+  return Array.isArray(items) && items.some((i) => !!i && typeof i === "object" && typeof (i as { url?: unknown }).url === "string");
+}

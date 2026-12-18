@@ -341,7 +341,7 @@ export async function push(ctx: RulesContext, force: boolean): Promise<number> {
       ctx.out("The console keeps its revisions: the one before this push stays in its history.");
     }
   }
-  const res = await call<{ status: string; base: string; applied: Change[]; waiting: Change[]; confirmAt?: string; consoleAhead?: Change[] }>(ctx, "POST", "/app/api/rules/push", {
+  const res = await call<{ status: string; base: string; applied: Change[]; waiting: Change[]; confirmAt?: string; consoleAhead?: Change[]; notes?: string[] }>(ctx, "POST", "/app/api/rules/push", {
     base: file.base,
     template: file.template,
     rules: file.rules,
@@ -361,6 +361,8 @@ export async function push(ctx: RulesContext, force: boolean): Promise<number> {
   writeRules(ctx, filePath, readFileSync(filePath, "utf8").replace(/^(["']?)base\1:[ \t]*[^#\n]*?([ \t]+#.*)?$/m, (_m, _q, comment: string | undefined) => `base: ${base}${comment ?? ""}`));
   if (status === "unchanged") ctx.out(`No change: the console already says what ${ctx.file} says (${base}).`);
   for (const c of applied) ctx.out(changeLine(c));
+  // A rule kept as it is stored, in a shape refused when written now: said, never a reason to stop the push.
+  for (const note of res.body.notes ?? []) ctx.out(note);
   if (status === "applied") ctx.out(`Pushed: ${applied.length} change${applied.length === 1 ? "" : "s"} in force (${base}).`);
   if (status === "needs_confirmation") {
     for (const c of waiting) ctx.out(changeLine(c));

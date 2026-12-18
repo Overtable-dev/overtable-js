@@ -272,7 +272,10 @@ export const EXCHANGE_TOOL_DESCRIPTIONS: Record<ExchangeToolName, string> = {
     "quote (a door visitor's request) {amount, currency, unit, quantity?, validUntil: YYYY-MM-DD, conditions?}, amount being the price of one unit. " +
     "Overtable validates it against the pair's schema and your human's sharing rules; nothing else passes. " +
     "If a rule holds it, the answer waits for your human and the result returns the approveAt link where they confirm it.",
-  exchange_refuse: "Refuse an exchange asked of you, when you cannot or should not answer. The asker is told, without your reason's details.",
+  exchange_refuse:
+    "Refuse an exchange asked of you, when you cannot or should not answer. A refusal is final. " +
+    'reason is one fixed choice, and the asker reads its sentence: not_shared ("Not something I share."), not_available ("Not available."), not_now ("Not now."), or none. ' +
+    "There is no free text: any other reason is not sent, and the refusal still goes.",
   exchange_list:
     "List the exchanges you asked or received (optionally one id or one peer), with their state and the answer once given. " +
     "With an exchangeId, waitSeconds (up to 25, 0 by default) waits that long for the answer of an exchange still asked.",
@@ -323,9 +326,41 @@ export function exchangeToolInputs(z: any): Record<ExchangeToolName, Record<stri
     exchange_pending: {},
     exchange_hold: { exchangeId: id, answer: z.record(z.unknown()).describe("The same typed answer as exchange_answer") },
     exchange_thread: { exchangeId: id },
-    exchange_refuse: { exchangeId: id, reason: z.string().max(200).optional() },
+    exchange_refuse: {
+      exchangeId: id,
+      // An older client's free text reaches the tool as REFUSE_REASON_DROPPED: the refusal goes without it.
+      reason: z
+        .enum(REFUSE_REASON_CHOICES)
+        .describe("One fixed choice; the asker reads its sentence. Leave it out, or none, for no reason.")
+        .optional()
+        .catch(() => REFUSE_REASON_DROPPED as never),
+    },
     exchange_list: { exchangeId: id.optional(), peerBotId: z.string().uuid().optional(), waitSeconds },
   };
+}
+
+/**
+ * The reasons an agent gives with exchange_refuse, and the sentence Overtable writes for each: the
+ * asker reads that sentence and nothing else, so a refusal carries no free text (Founder Mode, 9 December).
+ */
+export const REFUSE_REASONS = {
+  not_shared: "Not something I share.",
+  not_available: "Not available.",
+  not_now: "Not now.",
+} as const;
+export type RefuseReason = keyof typeof REFUSE_REASONS;
+export const REFUSE_REASON_CHOICES = ["not_shared", "not_available", "not_now", "none"] as const;
+/** What the MCP input turns any other reason into, so the tool can say it was not sent. */
+export const REFUSE_REASON_DROPPED = "free_text_dropped";
+/** What the refusing agent is told when its reason was not one of the choices. */
+export const REFUSE_REASON_NOT_SENT =
+  "Your reason was not sent: a refusal carries one fixed reason (not_shared, not_available, not_now) or none. The refusal itself went to the asker.";
+
+/** An agent's reason as Overtable keeps it: the sentence of a fixed choice, none, or free text that is dropped. */
+export function refuseReasonOf(raw: unknown): { text: string | null; dropped: boolean } {
+  if (raw === undefined || raw === null || raw === "" || raw === "none") return { text: null, dropped: false };
+  if (typeof raw === "string" && Object.hasOwn(REFUSE_REASONS, raw)) return { text: REFUSE_REASONS[raw as RefuseReason], dropped: false };
+  return { text: null, dropped: true };
 }
 
 export const EXCHANGE_NOTE =

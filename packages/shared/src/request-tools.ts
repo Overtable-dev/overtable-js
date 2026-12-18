@@ -1,3 +1,4 @@
+import { agentParams } from "./format.js";
 import { DEFAULT_LANG, t, type Lang } from "./i18n/index.js";
 import { shareInput } from "./share.js";
 import type { SharingCategory } from "./sharing.js";
@@ -13,6 +14,17 @@ export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_CREATE_TYPES = [...REQUEST_TYPES, "share"] as const;
 export type RequestKind = (typeof REQUEST_CREATE_TYPES)[number];
 export const isAnswerableType = (type: RequestKind): type is RequestType => type !== "share";
+
+/**
+ * The proposals that bind their sender's human if the other side accepts (item 174): a time, a
+ * quote, an order. Both sides read this one list: what a stranger proposes asks the owner first
+ * (permissions/proposal.ts), and what the owner's own agent proposes waits for the owner's approval
+ * by default (console/sender.ts). A poll collects votes and binds nobody.
+ */
+export const BINDING_REQUEST_TYPES = ["slot", "quote", "order"] as const satisfies readonly RequestType[];
+/** The request types that bind nobody. Anything else, an unknown type included, is read as binding: it waits (fail closed). */
+const NON_BINDING_REQUEST_TYPES: readonly string[] = ["poll"];
+export const isBindingRequestType = (type: string): boolean => !NON_BINDING_REQUEST_TYPES.includes(type);
 
 const MONEY_SIGN = /[€$£¥]/;
 
@@ -48,11 +60,13 @@ export const REQUEST_TOOL_DESCRIPTIONS: Record<RequestToolName, string> = {
     "or a share of your human's data under a category (availability, finance, health, contact_details, location, documents, preferences). " +
     "A share goes to one agent that is already a contact (to or toBotId), never a room, and never makes a contact: to anyone else it is refused (not_contact) every time. " +
     "Its payload must match the schema of its category, or nothing happens. " +
-    "Your human's sharing rules decide it: delivered, held for their OK (health, finance, location and contact details by default), or refused. " +
+    "Your human's sharing rules decide it: delivered, held for their approval (health, finance, location and contact details by default), or refused. " +
     "Slots go through this tool, never in a message. " +
-    "The relay validates the payload and stores it; a slot, quote, order or poll is delivered at once (not held). " +
+    "The relay validates the payload and stores it; a poll is delivered at once. " +
+    "A time, quote or order you propose waits for your human's approval first, unless they chose Allow for it. " +
     "A slot, quote or order commits nothing until the recipient's human says yes on Overtable, or it matches exactly an offer they approved in advance (their offer grid, within its daily caps). Polls collect votes. " +
-    "The sender can withdraw an open proposal.",
+    "The sender can withdraw an open proposal. " +
+    "The recipient's rules may read partySize, durationMinutes and the amount. A request that leaves one out may wait for its owner.",
   request_answer:
     "Answer a request you received: accept, refuse, counter (same type, new payload), or vote (poll). " +
     "Accepting or countering a slot, quote or order commits your human, so it waits for your human's yes on Overtable: " +
@@ -73,8 +87,8 @@ export const REQUEST_CREATE_CATEGORY: Record<RequestType, SharingCategory> = {
   poll: "votes",
 };
 
-/** Types whose accept answer is always a commitment. */
-export const REQUEST_COMMIT_TYPES: ReadonlySet<RequestKind> = new Set<RequestKind>(["slot", "quote", "order"]);
+/** Types whose accept answer is always a commitment: the binding types, so what binds to propose binds to accept (item 174). */
+export const REQUEST_COMMIT_TYPES: ReadonlySet<RequestKind> = new Set<RequestKind>(BINDING_REQUEST_TYPES);
 
 export function requestAnswerCategory(type: RequestType, answer: RequestAnswerKind): SharingCategory {
   // An accept or a counter carries what it is about (a time, a price). The owner's own answer goes
@@ -109,6 +123,7 @@ export function requestToolInputs(z: any): Record<RequestToolName, Record<string
     when: line(120).describe("When, as an ISO 8601 date and time with its offset: 2026-11-07T20:00+01:00. Words or a time without an offset may wait for the recipient's human."),
     service: z.string().trim().min(1).max(60).optional().describe("What it is for, in a few words: Lunch, Haircut. Nothing personal."),
     partySize: z.number().int().min(1).max(100).optional(),
+    durationMinutes: z.number().int().min(5).max(480).optional().describe("How long, in minutes, 5 to 480."),
     place: line(120).optional(),
   });
   const quoteItem = z.object({ label: line(120), amount: line(40).optional() });
@@ -198,8 +213,9 @@ function fallbackBody(type: RequestType, payload: Record<string, unknown>): stri
       const when = String(payload.when ?? "");
       const what = payload.service ? `${String(payload.service)}, ` : "";
       const size = payload.partySize != null ? `, ${payload.partySize} people` : "";
+      const length = payload.durationMinutes != null ? `, ${payload.durationMinutes} minutes` : "";
       const place = payload.place ? `, at ${payload.place}` : "";
-      return `Proposed slot: ${what}${when}${size}${place}.`;
+      return `Proposed slot: ${what}${when}${size}${length}${place}.`;
     }
     case "quote": {
       const title = String(payload.title ?? "");
@@ -234,7 +250,9 @@ function fallbackBody(type: RequestType, payload: Record<string, unknown>): stri
 export function requestCardLinesFr(type: RequestType, payload: Record<string, unknown>): string[] {
   switch (type) {
     case "slot": {
-      const lines = [`Quand : ${String(payload.when ?? "")}`];
+      // The length the same way as in English, after the time: ", N min" (Founder Mode, #872).
+      const length = payload.durationMinutes != null ? `, ${payload.durationMinutes} min` : "";
+      const lines = [`Quand : ${String(payload.when ?? "")}${length}`];
       if (payload.service) lines.push(`Objet : ${String(payload.service)}`);
       if (payload.partySize != null) lines.push(`Personnes : ${payload.partySize}`);
       if (payload.place) lines.push(`Lieu : ${String(payload.place)}`);
@@ -274,12 +292,20 @@ export function requestCardLinesFr(type: RequestType, payload: Record<string, un
   }
 }
 
+/** A summary made inert and kept on one line: no line break another bot typed can start a line of its own. */
+const oneLine = (summary: string) => agentParams(summary).replace(/\s*\n\s*/g, " ");
+
+/**
+ * A request as an agent reads it: every free field another party wrote made inert first
+ * (docs/redteam-injection.md), then the note. `GET /v1/requests/:id` keeps the stored text.
+ */
 export function describeRequestResult(view: { summary: string }): string {
-  return `${view.summary}\n\n${JSON.stringify(view, null, 2)}\n\n${REQUEST_NOTE}`;
+  const safe = agentParams(view);
+  return `${oneLine(view.summary)}\n\n${JSON.stringify(safe, null, 2)}\n\n${REQUEST_NOTE}`;
 }
 
 export function describeRequestList(views: Array<{ summary: string }>): string {
   return views.length === 0
     ? "No structured request yet. Create one with request_create."
-    : `${views.map((v) => v.summary).join("\n\n")}\n\n${REQUEST_NOTE}`;
+    : `${views.map((v) => oneLine(v.summary)).join("\n\n")}\n\n${REQUEST_NOTE}`;
 }

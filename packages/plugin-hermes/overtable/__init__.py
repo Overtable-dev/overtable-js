@@ -142,16 +142,27 @@ class OvertablePlugin:
         self.turns: "OrderedDict[tuple, dict]" = OrderedDict()
         # The checks that wait for their tool's result, by (session_id, tool_call_id).
         self.pending: "OrderedDict[tuple, str]" = OrderedDict()
-        # By session: the last operation Overtable checked, and who wrote the turn that calls confirm_identity.
-        self.last_operation: "OrderedDict[str, str]" = OrderedDict()
+        # By session: the last call Overtable checked, the one a code is for, {"ran": False, "operation", "check", "action", "call"}; or the
+        # one that ran, {"ran": True, "operation", "action", "call", "observed", "turn", "key"}, which no code may lead back to (reviews of #915
+        # and #917). "observed": it ran because the agent observes; otherwise on Overtable's word. "call": the very call (Guard.call_of).
+        # "turn": Hermes's turn_id. "key": the call's, under which its check waits in self.pending for the tool's result.
+        self.last_calls: "OrderedDict[str, dict]" = OrderedDict()
+        # By session: how many checks still wait for their answer. A code asked or read back in the same turn waits for them.
+        self.checking: dict = {}
+        # The uses of confirm_identity still waiting for Overtable, the call they are for, and the call of their session that ran meanwhile.
+        self.asking: list = []
+        # By session: who wrote the turn that calls confirm_identity.
         self.confirm_who: "OrderedDict[str, dict]" = OrderedDict()
-        # By (session, channel, sender): the reference of the code that sender last asked for.
-        self.verifications: "OrderedDict[tuple, str]" = OrderedDict()
+        # By (session, channel, sender): the code that sender last asked for, {"reference", "action", "call", "check", "ran"}. No reference once a
+        # call of the session ran observed; "ran", None or that very call's run on Overtable's word since, for the same sender or the owner
+        # (second attack review of #917, P5; of #919, F6).
+        self.codes: "OrderedDict[tuple, dict]" = OrderedDict()
         # Hermes's own entry for a tool name (tools/registry.py, registry.get_entry): the one dispatch runs.
         self.tool_entry = tool_entry if tool_entry is not None else _registry_entry
         self.registry_warned = False
         self.shared_platforms: set = set()
         self.lock = threading.Lock()
+        self.checked = threading.Condition(self.lock)
         self.session_store: Any = None
         self.shared_keys: set = set()
         # True when the kept marks cannot be read: every session is then treated as shared.
@@ -356,6 +367,54 @@ class OvertablePlugin:
         while len(store) > MAX_PENDING_RESULTS:
             store.popitem(last=False)
 
+    @staticmethod
+    def _other_turn(a: Any, b: Any) -> bool:
+        """True only when both turns are known and differ."""
+        return isinstance(a, str) and isinstance(b, str) and a != b
+
+    def _unreported(self, ran: dict, turn: Any) -> bool:
+        """Allowed in an earlier turn, with no result since: it may never have started (attack review of #919, F3)."""
+        return self._other_turn(ran["turn"], turn) and ran["key"] in self.pending
+
+    def _remember_call(self, sid: str, d: dict, who: dict, named: dict, turn: Any, key: Optional[tuple]) -> None:
+        """Under self.lock: what this call leaves for confirm_identity. named: its operation, action and very call."""
+        operation, action, call = named["operation"], named["action"], named["call"]
+        last = self.last_calls.get(sid)
+        if pc.ran_observing(d):
+            ran = dict(named, ran=True, observed=True, turn=turn, key=key)
+            self._keep(self.last_calls, sid, ran)
+            for a in self.asking:
+                if a["sid"] == sid:
+                    a["ran"] = ran
+            for slot, code in self.codes.items():
+                if slot[0] == sid:
+                    code["reference"] = None
+        elif d["action"] == "run":
+            # It ran on Overtable's word (approved by the owner, allowed by a rule, at once or on a later try): a code asked for this
+            # very call no longer leads back to it. Another call's code is untouched (P5), and so is someone else's in a shared
+            # session; the owner's call counts for everyone, as does one whose sender is not known (F6).
+            ran = dict(named, ran=True, observed=False, turn=turn, key=key)
+            everyone = who.get("owner") or who.get("sender") is None
+            if call is not None:
+                for slot, code in self.codes.items():
+                    if slot[0] == sid and code["call"] == call and (everyone or who["sender"] == slot[2]):
+                        code["ran"] = ran
+                for a in self.asking:
+                    if a["sid"] == sid and a["call"] == call and (everyone or who["sender"] == a["sender"]):
+                        a["ran"] = ran
+            # A call that ran observed before still must not be made again; a refused call of another kind stays the one to confirm.
+            if last is None or (not last["observed"] if last["ran"] else call is not None and last["call"] == call):
+                self._keep(self.last_calls, sid, ran)
+        elif d.get("check") and operation is not None:
+            self._keep(self.last_calls, sid, {"ran": False, "operation": operation, "check": d["check"], "action": action, "call": call})
+        elif last is not None and last["ran"]:
+            # Refused with no check (a refused key, an outage): the last call did not run, and there is none to confirm.
+            del self.last_calls[sid]
+
+    def _settled(self, sid: Optional[str]) -> bool:
+        """Under self.lock: waits for the session's checks of the same turn. False when they take longer than a check can."""
+        return self.checked.wait_for(lambda: not self.checking.get(sid), timeout=2 * self.guard.timeout_ms / 1000 + 1)
+
     def pre_tool_call(self, tool_name: Any = None, args: Any = None, session_id: Any = None, turn_id: Any = None, **kwargs: Any) -> Optional[dict]:
         who = self.who(session_id, turn_id)
         if tool_name == pc.CONFIRM_TOOL and self._own_tool() and pc.own_tool_args(args) is not None:
@@ -364,18 +423,32 @@ class OvertablePlugin:
             # review of #686); a tool of another plugin under the name, or any other shape, is checked like any tool.
             if isinstance(session_id, str) and session_id:
                 with self.lock:
-                    self._keep(self.confirm_who, session_id, who)
+                    self._keep(self.confirm_who, session_id, dict(who, turn=turn_id))
             return None
         if self.guard is None:
             return None if who.get("local") else {"action": "block", "message": pc.LOCAL_SAY["unavailable"]}
         tool = tool_name if isinstance(tool_name, str) else ""
-        d = self.guard.decide(who, tool, args if isinstance(args, dict) else {})
-        if d.get("check") and isinstance(session_id, str) and session_id:
-            operation = self.guard.operation_of(tool, args if isinstance(args, dict) else {})
-            # A call that only bore the tool's name names nothing a person asked for.
-            if operation is not None and operation != pc.CONFIRM_TOOL:
+        params = args if isinstance(args, dict) else {}
+        if isinstance(session_id, str) and session_id:
+            named = {"operation": self.guard.operation_of(tool, params), "action": self.guard.action_of(tool, params), "call": self.guard.call_of(tool, params)}
+            call_id = kwargs.get("tool_call_id")
+            call_key = (session_id, call_id) if isinstance(call_id, str) and call_id else None
+            with self.lock:
+                self.checking[session_id] = self.checking.get(session_id, 0) + 1
+            d = None
+            try:
+                d = self.guard.decide(who, tool, params)
+            finally:
                 with self.lock:
-                    self._keep(self.last_operation, session_id, operation)
+                    # A call that only bore the tool's name names nothing a person asked for.
+                    if d is not None and named["operation"] != pc.CONFIRM_TOOL:
+                        self._remember_call(session_id, d, who, named, turn_id, call_key)
+                    self.checking[session_id] -= 1
+                    if self.checking[session_id] == 0:
+                        del self.checking[session_id]
+                    self.checked.notify_all()
+        else:
+            d = self.guard.decide(who, tool, params)
         if d["action"] == "run":
             call_id = kwargs.get("tool_call_id")
             if d.get("check") and isinstance(call_id, str) and call_id:
@@ -435,19 +508,54 @@ class OvertablePlugin:
         with self.lock:
             # Read once and forgotten: who wrote is held only from pre_tool_call to this call (attack review of #686).
             who = self.confirm_who.pop(sid, None) if sid is not None else None
-            operation = self.last_operation.get(sid) if sid is not None else None
         who = who or {"channel": None, "sender": None}
-        channel, sender = who.get("channel"), who.get("sender")
+        channel, sender, turn = who.get("channel"), who.get("sender"), who.get("turn")
         slot = (sid, channel, sender) if sid is not None and channel and sender else None
+
+        reading = pc.code_text(args.get("code") if isinstance(args, dict) else None) is not None
+
+        def once(last: dict) -> dict:
+            # The call the code is for: the one it was asked for, or the refused one it is being asked for. None: the last call itself.
+            wanted = code if reading else (asked if asked.get("ran") is False else None)
+            ran: Any = False
+            if last.get("ran") is True and last["observed"]:
+                ran = True if wanted is None or (wanted["action"] is not None and wanted["action"] == last["action"]) else "other"
+            elif reading and code is not None and code["ran"] is not None:
+                # The very call this code is for ran on Overtable's word since (P5): it is never confirmed. It is said to have run
+                # only when the code was asked for a refused call (else the person may have wanted something not tried yet, L2), when the
+                # last call is not a refused one, and not when its result never came (attack reviews of #919, F1 and F3).
+                ran = True if code["check"] is not None and last.get("ran") is True and not self._unreported(code["ran"], turn) else "other"
+            elif not reading and last.get("ran") is True:
+                # A code is asked: only a call that ran while its code was being asked is said to have run. After one that ran before, the person may want something else (F2, L2).
+                ran = meanwhile["ran"] is not None
+            # Read back, a code is for its own call, whatever ran or was refused since.
+            check = last["check"] if last.get("ran") is False else code["check"] if reading and code is not None else None
+            return self.guard.confirm({"channel": channel, "sender": sender}, args, last.get("operation"), code["reference"] if code else None, check, ran)
+
         with self.lock:
-            verification = self.verifications.get(slot) if slot is not None else None
-        r = self.guard.confirm({"channel": channel, "sender": sender}, args, operation, verification)
-        if slot is not None and r["verification"] is not pc._KEEP:
-            with self.lock:
+            if not self._settled(sid):
+                return pc.CONFIRM_SAY["unavailable"]
+            asked = self.last_calls.get(sid) or {}
+            code = dict(self.codes[slot]) if slot in self.codes else None
+            meanwhile: dict = {"sid": sid, "sender": sender, "call": ((code or {}) if reading else asked).get("call"), "ran": None}
+            self.asking.append(meanwhile)
+        r = once(asked)
+        with self.lock:
+            # When this wait runs out, the answer Overtable gave still stands: a confirmed code is not said to have failed.
+            self._settled(sid)
+            self.asking[:] = [a for a in self.asking if a is not meanwhile]
+            late = meanwhile["ran"]
+            if late is not None and reading and not late["observed"]:
+                code["ran"] = late
+                late = self.last_calls.get(sid) or {}
+            if late is not None:
+                # A call of the same turn ran observed, or this very call ran, while Overtable answered: this code is for nothing. No request: the answer is known here.
+                r = once(late)
+            if slot is not None and r["verification"] is not pc._KEEP:
                 if r["verification"] is None:
-                    self.verifications.pop(slot, None)
+                    self.codes.pop(slot, None)
                 else:
-                    self._keep(self.verifications, slot, r["verification"])
+                    self._keep(self.codes, slot, {"reference": r["verification"], "action": asked.get("action"), "call": asked.get("call"), "check": asked.get("check"), "ran": None})
         logger.info("overtable: %s", json.dumps(r["log"]))
         return r["say"]
 

@@ -2,6 +2,22 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break the API.
 
+## 0.5.0 (2026-12-18)
+
+If you use the check for requests from people, run `npx overtable@latest connect --harness openclaw` (or `--harness hermes`) with the options you used the first time, such as `--hermes-profile <name>`, then restart OpenClaw or Hermes. Updating the package alone does not change the plugin, and until the restart the earlier plugin keeps running.
+
+### Changed
+
+- The two plugins it installs: on imessage, phone, sms and mail, a code read back confirms one request, once: the next request needs its own code. On mail, the agent is also told to send the answer only to the confirmed address. With an earlier version, Overtable sends no code on those four channels and the person stays a stranger. The other channels are unchanged.
+- The two plugins it installs: while your agent observes, the tool has already run, so no code is asked for that call and the agent is not told to make it again.
+- The two plugins it installs: on an agent that enforces, a code asked for a call is not confirmed once that call ran (you approved it, or a rule allowed it), so the agent is not told to make it again. A tool with no `key` could run twice. It still can when the agent writes the call differently, when, after the call ran, it tries it again or asks for a new code, or when, in a shared conversation, someone else who is not the owner makes the same call.
+- Give a `key` to every tool that must not run twice, in `~/.overtable/tools.json`, before that restart: the plugins read the file only when they start. A `key` is a list of the tool's own parameter names, such as `"key": ["order_id"]`; the README shows a whole entry and what a wrong one does. Once a call with that key has run, Overtable refuses any other call with it for 7 days. This works once your rules are applied (`npx overtable enforce`). While the agent observes, nothing is stopped. If the tool reports an error, the key is free again: check before you run it a second time. With the order's id as the key of a refund, a second refund of the same order, a partial one for example, is refused too during those 7 days.
+- The two plugins it installs: imessage is one of the channels where anyone can write the sender, because Apple Messages also receives SMS and RCS, and your agent may not be told which one a message was. There, a known number or address is a stranger's until a code confirms the request, and the owner is never recognized.
+- The two plugins it installs are now version 0.2.0; 0.3.0 and 0.4.0 of this package carry 0.1.0.
+- The starter rules, written when there is no rules file yet: "A person takes over" is rule 1 and the refund rule is rule 2. The text of the refund rule now says that a refund with no clear amount waits for you; it said that it is refused. Rule 7, "One action runs once", says how far the `key` of a tool goes: 7 days, once your rules are applied, and not after the tool reports an error. A rules file you already have is left alone.
+- `push` prints the notes Overtable sends about a rule it keeps as stored, in a form it refuses when written now.
+- When a message to a room waits for you, the line says that it waits "for your human's approval" (it said "your human's OK").
+
 ## 0.4.0 (2026-12-07)
 
 ### Changed

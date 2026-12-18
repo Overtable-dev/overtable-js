@@ -20,7 +20,7 @@ export const AGREEMENT_AUTHORITY_VERSION = 2;
 const DECISION_METHODS = new Set(["passkey", "email_code", "trusted_device", "session", "approval_link", "partner"]);
 const OWNER_METHODS = new Set([...DECISION_METHODS, "agent_reported"]);
 const DECISIONS = new Set(["approved", "rejected"]);
-const ACTION_TYPES = new Set(["send_to_bot", "send_to_room", "request_answer", "commitment", "plan_vote", "engagement_rule", "engagement_hold", "offer_grid", "held_request", "vault_release"]);
+const ACTION_TYPES = new Set(["send_to_bot", "send_to_room", "request_answer", "commitment", "plan_vote", "engagement_rule", "engagement_hold", "offer_grid", "held_request", "vault_release", "share_files"]);
 
 export interface ReceiptSignature {
   alg: string;
@@ -98,6 +98,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const isDigest = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
+/**
+ * What is wrong with a share subject (a file share, each file by SHA-256 and size): the documents
+ * category, a request id, 1 to 20 files of {sha256, sizeBytes} sorted by sha256 with no two alike,
+ * a known hash source, and a contentHash that is the hash of that list. Null when it holds.
+ */
+function shareSubjectProblem(subject: Record<string, unknown>): string | null {
+  if (subject.category !== "documents") return "a share receipt is of category documents";
+  if (typeof subject.requestId !== "string") return "requestId is required";
+  if (subject.hashSource !== "declared" && subject.hashSource !== "relay") return "hashSource must be declared or relay";
+  const files = subject.files;
+  if (!Array.isArray(files) || files.length < 1 || files.length > 20) return "files must list 1 to 20 files";
+  for (const f of files) {
+    if (!isRecord(f) || !isDigest(f.sha256) || typeof f.sizeBytes !== "number" || !Number.isInteger(f.sizeBytes) || f.sizeBytes < 0 || Object.keys(f).length !== 2) {
+      return "each file is {sha256, sizeBytes}";
+    }
+  }
+  for (let i = 1; i < files.length; i += 1) {
+    if (!((files[i - 1] as { sha256: string }).sha256 < (files[i] as { sha256: string }).sha256)) return "files must be sorted by sha256, no two alike";
+  }
+  if (subject.contentHash !== receiptHashOf(files)) return "contentHash is not the hash of files";
+  return null;
+}
+
 /** A signed receipt, or null when the object is neither overtable-receipt-v1 nor overtable-receipt-v2. */
 export function parseReceipt(raw: unknown): SignedReceipt | null {
   if (!isRecord(raw) || !isRecord(raw.payload) || !isRecord(raw.signature)) return null;
@@ -137,6 +160,8 @@ export function receiptPayloadProblem(payload: Record<string, unknown>): string 
         return "lines must list {id, hash}";
       }
       return null;
+    case "share":
+      return shareSubjectProblem(subject);
     default:
       return `unknown subject kind ${subject.kind}`;
   }
