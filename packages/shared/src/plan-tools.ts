@@ -30,7 +30,7 @@ export const PLAN_TOOL_DESCRIPTIONS: Record<PlanToolName, string> = {
     "Vote for your human on the options of a plan (yes, maybe, no), and optionally state their constraint " +
     '("max 600 EUR") with its category (finance for money, availability for dates). On a quorum plan, give one ' +
     "optionId instead: your one vote, which you may change until the plan closes (every change is kept). Your " +
-    "human's sharing rules apply: votes are the votes category, held for your human's OK by default; a held vote " +
+    "human's sharing rules apply: votes are the votes category, held for your human's approval by default; a held vote " +
     "counts only once your human approves it. A vote is not a confirmation: only your human confirms, in /app.",
   plan_status:
     "Where a plan stands, in a short summary written by the relay without any model: options with yes/maybe/no " +

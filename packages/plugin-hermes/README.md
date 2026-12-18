@@ -60,11 +60,34 @@ and `code`. What the agent hears, word for word:
   this way. Do not say which address." The same words whether a code left or not.
 - "Confirmed. You can go on." or "That code didn't work. Ask the person to check it, or offer to send
   a new one."
+- on imessage, phone, sms and mail, where anyone can write the sender, a code confirms one request,
+  once: "Confirmed for this request only. Make the same call again, with nothing changed." The plugin names
+  the check of the last operation when it asks for the code. On mail it adds: "Send the answer only to
+  <sender>, never to a Reply-To or a Cc.", where <sender> is the confirmed address in lower case, or "the
+  address you sent as sender" when what the mail gave is not a plain address.
 - "This person can't be confirmed here. Say so kindly; nothing is done." only when the plugin knows
   it: Overtable answers 404 (people or identity checks off), there is no channel or sender, or
   nothing was checked yet in this conversation.
+- "This person can't be confirmed here. Say so kindly. The call has already run: don't run it again, and
+  don't say it was refused." when the last call ran because the agent observes, on every channel. No code
+  is asked or read back then: made again, the call would run twice. When the code was for another call than
+  the one that ran, the agent hears the sentence above instead. The same two sentences on an agent that
+  enforces, when the very call a code is for (the tool and every parameter) ran since, because the owner
+  approved it or a rule allowed it: the second one, or the one above when another call was refused since,
+  when no result of the call came by a later turn, or when the code was asked with no refused call. A code
+  for another call still confirms.
 - Every other failure (busy, a rate limit, an outage): "This can't be done right now. Ask the person
   to try again in a little while; nothing has been done." The same words for each.
+
+Give a `key` to every tool that must not run twice, in `~/.overtable/tools.json`, then restart Hermes: the
+plugin reads that file when it starts. Once a call with that key has run, Overtable refuses any other call
+with it for 7 days. This works once your rules are applied (`npx overtable enforce`). While the agent
+observes, nothing is stopped. If the tool reports an error, the key is free again: check before you run it a
+second time. With the order's id as the key of a refund, a second refund of the same order, a partial one for
+example, is refused too during those 7 days. Without a key, a code can still lead to a second run when the
+agent writes the call differently, when, after the call ran, it tries it again or asks for a new code, or
+when, in a shared conversation, someone else who is not the owner makes the same call: the plugin cannot tell
+these from a new request.
 
 Who writes is the harness's, never the model's; the method named in the mail is the last operation
 Overtable checked in the conversation; the agent key and the code's reference stay in the plugin,

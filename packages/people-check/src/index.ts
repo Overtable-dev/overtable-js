@@ -1,4 +1,4 @@
-export { createGuard, memoryStateStore, ownerDigest, readState, senderId, stateBinding, GUARD_DEFAULTS, GUARD_NOTICE } from "./guard.js";
+export { createGuard, memoryStateStore, ownerDigest, ranObserving, readState, senderId, stateBinding, GUARD_DEFAULTS, GUARD_NOTICE } from "./guard.js";
 export type { Basis, Decision, Guard, GuardLogLine, GuardOptions, GuardState, StateStore, ToolCall, Who } from "./guard.js";
 export { mapToolCall, parseMarks } from "./marks.js";
 export type { Mapped, ToolMark, ToolMarks } from "./marks.js";

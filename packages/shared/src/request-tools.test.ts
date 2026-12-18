@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BINDING_REQUEST_TYPES,
+  isBindingRequestType,
   REQUEST_COMMIT_TYPES,
   REQUEST_TYPES,
   requestTypeLabel,
@@ -20,6 +22,9 @@ describe("request-tools", () => {
     expect(requestTypeLabel("poll", "fr")).toBe("Sondage");
     expect(REQUEST_COMMIT_TYPES.has("slot")).toBe(true);
     expect(REQUEST_COMMIT_TYPES.has("poll")).toBe(false);
+    // One binding set (item 174): what waits when proposed is what commits when accepted, type by type.
+    expect([...REQUEST_COMMIT_TYPES].sort()).toEqual([...BINDING_REQUEST_TYPES].sort());
+    expect(REQUEST_TYPES.filter((t) => isBindingRequestType(t)).sort()).toEqual([...BINDING_REQUEST_TYPES].sort());
     // The category of the owner's own accept or counter: a time is availability, a price is finance.
     // An agent's own accept or counter is held as a commitment by the relay (#322).
     expect(requestAnswerCategory("slot", "accept")).toBe("availability");
@@ -36,6 +41,9 @@ describe("request-tools", () => {
     expect(requestFallbackText("poll", { question: "Where?", options: ["Thai", "Pizza"] })).toContain("Options: Thai | Pizza");
 
     expect(requestCardLinesFr("slot", { when: "vendredi 20h", partySize: 4 })[0]).toBe("Quand : vendredi 20h");
+    // The length, same shape in both languages: ", N minutes" and ", N min" (item 198, PR 3).
+    expect(requestFallbackText("slot", { when: "Friday 8pm", partySize: 4, durationMinutes: 45 })).toContain("Proposed slot: Friday 8pm, 4 people, 45 minutes");
+    expect(requestCardLinesFr("slot", { when: "vendredi 20h", durationMinutes: 45 })).toEqual(["Quand : vendredi 20h, 45 min"]);
     expect(requestCardLinesFr("quote", { title: "Traiteur", amount: "45 EUR" })[1]).toBe("Montant : 45 EUR");
     expect(describeRequestList([])).toContain("request_create");
   });

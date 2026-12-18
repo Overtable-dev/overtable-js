@@ -79,6 +79,23 @@ export function callDigest(call: { channel: string; sender: string | null; tool:
   return sha256Hex(boundedCanonicalJson({ v: 1, kind: "call", channel: call.channel, sender: call.sender, tool: call.tool, operation: call.operation, params: call.params }, MAX_CALL_JSON));
 }
 
+/**
+ * What makes two calls the same action, for the plugin's own memory: the key the builder named (this refund
+ * of this order), else the operation with every parameter. Never sent. Throws NotCanonical like canonicalJson.
+ */
+export function actionId(operation: string, parts: Record<string, unknown> | null, params: Record<string, unknown>): string {
+  return actionKey(operation, parts) ?? sha256Hex(boundedCanonicalJson({ v: 1, kind: "action", operation, params }, MAX_CALL_JSON));
+}
+
+/**
+ * What makes two calls the very same call, for the plugin's own memory: the tool and every parameter, the
+ * key ignored (second attack review of #917, P5: the refund of another order, or of the same order with
+ * another amount, is another call). Never sent. Throws NotCanonical like canonicalJson.
+ */
+export function exactCallId(tool: string, params: Record<string, unknown>): string {
+  return sha256Hex(boundedCanonicalJson({ v: 1, kind: "exact", tool, params }, MAX_CALL_JSON));
+}
+
 /** The run-once key of a business action, or null when the builder named no key for the tool. */
 export function actionKey(operation: string, parts: Record<string, unknown> | null): string | null {
   if (parts === null) return null;

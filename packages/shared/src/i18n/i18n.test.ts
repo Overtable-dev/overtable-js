@@ -20,6 +20,14 @@ describe("i18n", () => {
     expect(t("push.title", "en")).toBe("An agreement waits for you");
   });
 
+  it("writes each value as it is, whoever chose it: a replacement command or another placeholder in it does nothing", () => {
+    for (const client of ["Claude$'", "Claude$&", "Claude$$", "{bot}"]) {
+      expect(t("consent.switch.meanwhile", "en", { client, bot: "Home" })).toBe(`Until “${client}” finishes connecting, Overtable's hosted agent answers for Home.`);
+    }
+    // A placeholder with no value stays.
+    expect(t("consent.switch.meanwhile", "en", { client: "Grok" })).toContain("answers for {bot}");
+  });
+
   it("resolves Accept-Language and preference order", () => {
     expect(langFromAcceptLanguage("fr-FR,fr;q=0.9,en;q=0.8")).toBe("fr");
     expect(langFromAcceptLanguage("en-US,en;q=0.9")).toBe("en");

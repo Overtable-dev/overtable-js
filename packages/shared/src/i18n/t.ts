@@ -21,10 +21,12 @@ export function t(key: MessageKey, lang: Lang, vars?: MessageVars): string {
   const catalog = CATALOGS[lang] ?? CATALOGS[DEFAULT_LANG];
   let text = catalog[key] ?? CATALOGS.en[key] ?? key;
   if (vars) {
-    for (const [name, value] of Object.entries(vars)) {
-      text = text.replaceAll(`{de:${name}}`, () => deName(String(value)));
-      text = text.replaceAll(`{${name}}`, String(value));
-    }
+    // All at once, and from a function: a value that holds "{bot}", "$&" or "$'" is written as it is, whoever chose it.
+    text = text.replace(/\{(de:)?(\w+)\}/g, (placeholder, de: string | undefined, name: string) => {
+      if (!Object.hasOwn(vars, name)) return placeholder;
+      const value = String(vars[name]);
+      return de ? deName(value) : value;
+    });
   }
   return text;
 }

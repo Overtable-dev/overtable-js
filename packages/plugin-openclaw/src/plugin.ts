@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import type { FetchLike } from "../../people-check/src/client.js";
-import { createGuard, type Guard, type GuardLogLine, type StateStore, type Who } from "../../people-check/src/guard.js";
+import { GUARD_DEFAULTS, createGuard, ranObserving, type Decision, type Guard, type GuardLogLine, type StateStore, type Who } from "../../people-check/src/guard.js";
 import type { ToolMarks } from "../../people-check/src/marks.js";
 import { AGENT_KEY_ENV, fileStateStore, loadAgentKey, loadMarks, overtableHome, stateFileName } from "../../people-check/src/node.js";
-import { CONFIRM_DESCRIPTION, CONFIRM_SAY, CONFIRM_SCHEMA, CONFIRM_TOOL, ownToolArgs } from "../../people-check/src/confirm.js";
+import { CONFIRM_DESCRIPTION, CONFIRM_SAY, CONFIRM_SCHEMA, CONFIRM_TOOL, codeText, ownToolArgs } from "../../people-check/src/confirm.js";
 import { LOCAL_SAY } from "../../people-check/src/words.js";
 import type { AfterToolCallEvent, AgentTool, BeforeToolCallEvent, BeforeToolCallResult, ConfigSchema, PluginApi, PluginEntry, ToolContext, ToolFactoryContext } from "./openclaw-types.js";
 
@@ -150,6 +150,9 @@ export function whoFrom(ctx: ToolContext, localDevices: readonly string[]): Who 
 /** The checks that wait for their tool's result, by tool call. The oldest go first past this many. */
 export const MAX_PENDING_RESULTS = 1_000;
 
+/** The turn a tool call belongs to: OpenClaw's run id. Null when it gives none. */
+const turnOf = (event: { runId?: string }, ctx: ToolContext): string | null => textOrNull(event.runId ?? ctx.runId);
+
 /** The tool call's key: its run and its id, as OpenClaw gives them to both hooks. Null with no id. */
 export function callKey(event: { runId?: string; toolCallId?: string }, ctx: ToolContext): string | null {
   const id = event.toolCallId ?? ctx.toolCallId;
@@ -179,6 +182,41 @@ function keep<V>(map: Map<string, V>, key: string, value: V, max: number): void 
   while (map.size > max) map.delete(map.keys().next().value as string);
 }
 
+/** A call as the plugin remembers it. `action`: which one it was (guard.actionOf); `call`: the very call (guard.callOf). */
+type Named = { operation: string | null; action: string | null; call: string | null };
+
+/**
+ * A call that ran. `observed`: because the agent observes; otherwise on Overtable's word. `turn`: OpenClaw's run id.
+ * `key`: the tool call's (callKey), under which its check waits for the tool's result.
+ */
+type RanCall = Named & { ran: true; observed: boolean; turn: string | null; key: string | null };
+
+/** What a conversation's last call leaves for `confirm_identity`. */
+type LastCall = (Named & { ran: false; operation: string; check: string }) | RanCall;
+
+/** A code a sender asked for: its reference, the call it is for, and the run of that very call since, if any. */
+type Code = { conversation: string; sender: string; reference: string | null; action: string | null; call: string | null; check: string | null; ran: RanCall | null };
+
+/** A use of confirm_identity still waiting for Overtable: the call it is for, and the one of its conversation that ran meanwhile. */
+type Asking = { conversation: string | null; sender: string | null; call: string | null; ran: RanCall | null };
+
+/** True only when both turns are known and differ. */
+const otherTurn = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b;
+
+const textOrNull = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+
+/** Waits for a piece of work that others can see is still going, by conversation. */
+async function tracked<T>(all: Map<string, Set<Promise<unknown>>>, conversation: string, work: Promise<T>): Promise<T> {
+  const set = all.get(conversation) ?? new Set<Promise<unknown>>();
+  all.set(conversation, set.add(work));
+  try {
+    return await work;
+  } finally {
+    set.delete(work);
+    if (set.size === 0 && all.get(conversation) === set) all.delete(conversation);
+  }
+}
+
 /** Marks with lower-case tool names, as OpenClaw names tools to hooks. Two marks that differ only by case are refused. */
 export function lowerMarks(marks: ToolMarks): ToolMarks {
   const out: ToolMarks = Object.create(null) as ToolMarks;
@@ -205,9 +243,47 @@ export function createPlugin(deps: PluginDeps = {}): PluginEntry {
       };
       let guard: Guard | null = null;
       const pending = new Map<string, string>();
-      // The last operation Overtable checked, by conversation; and the reference of the code a sender asked for, by conversation and sender.
-      const lastOperation = new Map<string, string>();
-      const verifications = new Map<string, string>();
+      // By conversation: the last call Overtable checked, the one a code is for; or the one that ran because the agent
+      // observes, which no code may lead back to (reviews of #915 and #917).
+      const lastCalls = new Map<string, LastCall>();
+      // By conversation and sender: the code that sender asked for, and for which call. No reference once a call of the conversation ran observed;
+      // `ran` once that very call ran on Overtable's word, for the same sender or the owner (second attack review of #917, P5; of #919, F6).
+      const codes = new Map<string, Code>();
+      // The limit of one call to Overtable; a check makes two at most.
+      let timeoutMs: number = GUARD_DEFAULTS.timeoutMs;
+      // By conversation: the checks still waiting for their answer. A code asked or read back in the same turn waits for them.
+      const checking = new Map<string, Set<Promise<unknown>>>();
+      const asking = new Set<Asking>();
+      // By conversation: the turn that calls confirm_identity (the tool itself is not told).
+      const confirmTurns = new Map<string, string | null>();
+      // Allowed in an earlier turn, with no result since: it may never have started (attack review of #919, F3).
+      const unreported = (ran: RanCall, turn: string | null): boolean => otherTurn(ran.turn, turn) && ran.key !== null && pending.has(ran.key);
+      const remember = (conversation: string, d: Decision, who: Who, named: Named, turn: string | null, key: string | null): void => {
+        const last = lastCalls.get(conversation);
+        const { operation, action, call } = named;
+        if (ranObserving(d)) {
+          const ran: RanCall = { ran: true, ...named, observed: true, turn, key };
+          keep(lastCalls, conversation, ran, MAX_PENDING_RESULTS);
+          for (const a of asking) if (a.conversation === conversation) a.ran = ran;
+          for (const c of codes.values()) if (c.conversation === conversation) c.reference = null;
+        } else if (d.action === "run") {
+          // It ran on Overtable's word (approved by the owner, allowed by a rule, at once or on a later try): a code asked for this
+          // very call no longer leads back to it. Another call's code is untouched (P5), and so is someone else's in a shared
+          // conversation; the owner's call counts for everyone, as does one whose sender is not known (F6).
+          const ran: RanCall = { ran: true, ...named, observed: false, turn, key };
+          const marks = (c: { conversation: string | null; sender: string | null; call: string | null }): boolean =>
+            c.conversation === conversation && call !== null && c.call === call && (who.owner || who.sender === null || who.sender === c.sender);
+          for (const c of codes.values()) if (marks(c)) c.ran = ran;
+          for (const a of asking) if (marks(a)) a.ran = ran;
+          // A call that ran observed before still must not be made again; a refused call of another kind stays the one to confirm.
+          if (last === undefined || (last.ran ? !last.observed : call !== null && last.call === call)) keep(lastCalls, conversation, ran, MAX_PENDING_RESULTS);
+        } else if (d.check !== null && operation !== null) {
+          keep(lastCalls, conversation, { ran: false, operation, check: d.check, action, call }, MAX_PENDING_RESULTS);
+        } else if (last?.ran === true) {
+          // Refused with no check (a refused key, an outage): the last call did not run, and there is none to confirm.
+          lastCalls.delete(conversation);
+        }
+      };
       const background = deps.background ?? ((work: Promise<void>) => void work.catch(() => {}));
       let marks: ToolMarks | null = null;
       let localDevices: string[] = [];
@@ -217,6 +293,7 @@ export function createPlugin(deps: PluginDeps = {}): PluginEntry {
       } else {
         const cfg = parsed.config;
         localDevices = cfg.localDevices;
+        timeoutMs = cfg.timeoutMs ?? GUARD_DEFAULTS.timeoutMs;
         try {
           const home = overtableHome(env);
           const kept = env[AGENT_KEY_ENV]?.trim() ? undefined : keyFromEnv.get(env);
@@ -236,7 +313,7 @@ export function createPlugin(deps: PluginDeps = {}): PluginEntry {
             stateStore: deps.stateStore ?? fileStateStore(join(home, stateFileName(cfg.url, key))),
             log,
             notice: (text) => api.logger.warn(`overtable: ${text}`),
-            ...(cfg.timeoutMs !== null ? { timeoutMs: cfg.timeoutMs } : {}),
+            timeoutMs,
             ...(deps.fetch ? { fetch: deps.fetch } : {}),
             ...(deps.now ? { now: deps.now } : {}),
           });
@@ -256,20 +333,25 @@ export function createPlugin(deps: PluginDeps = {}): PluginEntry {
           // gets a name and a code as text, nothing else (attack review of #686). Any other shape is checked like any tool.
           if (event.toolName === CONFIRM_TOOL && (event.toolKind === undefined || event.toolKind === "")) {
             const own = ownToolArgs(event.params);
-            if (own !== null) return { params: own };
+            if (own !== null) {
+              const conversation = conversationKey(ctx);
+              if (conversation !== null) keep(confirmTurns, conversation, turnOf(event, ctx), MAX_PENDING_RESULTS);
+              return { params: own };
+            }
           }
           const who = whoFrom(ctx, localDevices);
           if (guard === null) return who.local === true ? undefined : { block: true, blockReason: LOCAL_SAY.unavailable };
           const params = event.params !== null && typeof event.params === "object" && !Array.isArray(event.params) ? event.params : {};
           // A tool that shares its name with another kind (code_mode_exec) is never the marked one.
           const tool = typeof event.toolKind === "string" && event.toolKind !== "" ? `${event.toolName}:${event.toolKind}` : event.toolName;
-          const d = await guard.decide({ who, tool, params, ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}) });
           const conversation = conversationKey(ctx);
-          if (d.check !== null && conversation !== null) {
-            const operation = guard.operationOf(tool, params);
+          const named: Named = { operation: guard.operationOf(tool, params), action: guard.actionOf(tool, params), call: guard.callOf(tool, params) };
+          const deciding = guard.decide({ who, tool, params, ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}) }).then((decision) => {
             // A call that only bore the tool's name names nothing a person asked for.
-            if (operation !== null && operation !== CONFIRM_TOOL) keep(lastOperation, conversation, operation, MAX_PENDING_RESULTS);
-          }
+            if (conversation !== null && named.operation !== CONFIRM_TOOL) remember(conversation, decision, who, named, turnOf(event, ctx), callKey(event, ctx));
+            return decision;
+          });
+          const d = await (conversation === null ? deciding : tracked(checking, conversation, deciding));
           if (d.action !== "run") return { block: true, blockReason: d.say };
           const key = d.check !== null ? callKey(event, ctx) : null;
           if (key !== null && d.check !== null) {
@@ -314,15 +396,60 @@ export function createPlugin(deps: PluginDeps = {}): PluginEntry {
             const sender = typeof tc.requesterSenderId === "string" && tc.requesterSenderId !== "" ? tc.requesterSenderId : null;
             const conversation = conversationKey(tc);
             const slot = conversation !== null && channel !== null && sender !== null ? `${conversation}\n${channel}\n${sender}` : null;
-            const r = await guard.confirm({
-              who: { channel, sender },
-              args: params,
-              operation: conversation !== null ? (lastOperation.get(conversation) ?? null) : null,
-              verification: slot !== null ? (verifications.get(slot) ?? null) : null,
-            });
-            if (slot !== null && r.verification !== undefined) {
-              if (r.verification === null) verifications.delete(slot);
-              else keep(verifications, slot, r.verification, MAX_PENDING_RESULTS);
+            const turn = conversation !== null ? (confirmTurns.get(conversation) ?? null) : null;
+            // Waits until the conversation has no pending check, those that start meanwhile included. False when they take longer than a check can.
+            const settled = async (): Promise<boolean> => {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const late = new Promise<false>((r) => (timer = setTimeout(() => r(false), 2 * timeoutMs + 1_000)));
+              try {
+                while (conversation !== null && checking.has(conversation)) {
+                  if ((await Promise.race([Promise.allSettled([...checking.get(conversation)!]), late])) === false) return false;
+                }
+                return true;
+              } finally {
+                clearTimeout(timer);
+              }
+            };
+            // Nothing was asked of Overtable yet.
+            if (!(await settled())) return text(CONFIRM_SAY.unavailable);
+            const asked = conversation !== null ? lastCalls.get(conversation) : undefined;
+            const reading = codeText((params as { code?: unknown } | null | undefined)?.code) !== null;
+            const code = slot !== null ? codes.get(slot) : undefined;
+            // The call the code is for: the one it was asked for, or the refused one it is being asked for. Undefined: the last call's own.
+            const wanted = reading ? code : asked?.ran === false ? asked : undefined;
+            const meanwhile: Asking = { conversation, sender, call: (reading ? code?.call : asked?.call) ?? null, ran: null };
+            const once = (last: LastCall | undefined) => {
+              let ran: boolean | "other" = false;
+              if (last?.ran === true && last.observed) ran = wanted === undefined || (wanted.action !== null && wanted.action === last.action) ? true : "other";
+              // The very call this code is for ran on Overtable's word since (P5): it is never confirmed. It is said to have run
+              // only when the code was asked for a refused call (else the person may have wanted something not tried yet, L2), when the
+              // last call is not a refused one, and not when its result never came (attack reviews of #919, F1 and F3).
+              else if (reading && code !== undefined && code.ran !== null) ran = code.check !== null && last?.ran === true && !unreported(code.ran, turn) ? true : "other";
+              // A code is asked: only a call that ran while its code was being asked is said to have run. After one that ran before, the person may want something else (F2, L2).
+              else if (!reading && last?.ran === true) ran = meanwhile.ran !== null;
+              return guard!.confirm({
+                who: { channel, sender },
+                args: params,
+                operation: last?.operation ?? null,
+                // Read back, a code is for its own call, whatever ran or was refused since.
+                check: last?.ran === false ? last.check : reading ? (code?.check ?? null) : null,
+                ran,
+                verification: code?.reference ?? null,
+              });
+            };
+            asking.add(meanwhile);
+            let r = await once(asked);
+            // When this wait runs out, the answer Overtable gave still stands: a confirmed code is not said to have failed.
+            await settled();
+            asking.delete(meanwhile);
+            // A call of the same turn ran observed, or this very call ran, while Overtable answered: this code is for nothing. No request: the answer is known here.
+            if (meanwhile.ran !== null) {
+              if (reading && code !== undefined && !meanwhile.ran.observed) code.ran = meanwhile.ran;
+              r = await once(reading && !meanwhile.ran.observed && conversation !== null ? lastCalls.get(conversation) : meanwhile.ran);
+            }
+            if (slot !== null && conversation !== null && sender !== null && r.verification !== undefined) {
+              if (r.verification === null) codes.delete(slot);
+              else keep(codes, slot, { conversation, sender, reference: r.verification, action: asked?.action ?? null, call: asked?.call ?? null, check: asked?.ran === false ? asked.check : null, ran: null }, MAX_PENDING_RESULTS);
             }
             api.logger.info(`overtable: ${JSON.stringify(r.log)}`);
             return text(r.say);

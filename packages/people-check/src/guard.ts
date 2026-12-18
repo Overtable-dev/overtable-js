@@ -1,6 +1,6 @@
 import { callCheck, callMode, checkUrl, modeUrl as modeUrlOf, type CallFailure, type FetchLike } from "./client.js";
-import { isPeopleChannel, LIMITS, SENDER, type Outcome, type PeopleChannel, type PeopleCheckAnswer, type PeopleCheckRequest } from "./contract.js";
-import { actionKey, callDigest, NotCanonical, sha256Hex } from "./digest.js";
+import { CLAIMED_CHANNELS, isPeopleChannel, LIMITS, SENDER, type Outcome, type PeopleChannel, type PeopleCheckAnswer, type PeopleCheckRequest } from "./contract.js";
+import { actionId, actionKey, callDigest, exactCallId, NotCanonical, sha256Hex } from "./digest.js";
 import { mapToolCall, type ToolMarks } from "./marks.js";
 import { confirmIdentity, type ConfirmOutcome } from "./confirm.js";
 import { reportResult, type ResultLogLine } from "./result.js";
@@ -96,6 +96,16 @@ export type Decision =
   | { action: "run"; basis: Basis; check: string | null }
   | { action: "refuse"; basis: Basis; check: string | null; say: string }
   | { action: "wait"; basis: "checked"; check: string; say: string; until: string };
+
+const OBSERVING: ReadonlySet<Basis> = new Set(["observed", "unread_observed", "off_observed", "observing_unchecked"]);
+
+/**
+ * The tool ran because the agent observes, whatever the rules say. A code must never lead to that call
+ * being made again, so a plugin forgets the check it kept for `confirm_identity` (see confirm.ts).
+ */
+export function ranObserving(d: Decision): boolean {
+  return d.action === "run" && OBSERVING.has(d.basis);
+}
 
 /** One line per decision, for the builder's log. Names and outcomes only. */
 export interface GuardLogLine {
@@ -246,11 +256,15 @@ export interface Guard {
    * one. Never throws. The plugins keep the last one Overtable checked in a conversation, for `confirm`.
    */
   operationOf(tool: string, params: Record<string, unknown>): string | null;
+  /** What tells one action from another in the plugin's memory (digest.ts, actionId), or null when the call cannot be read. Never throws, never sent. */
+  actionOf(tool: string, params: Record<string, unknown>): string | null;
+  /** The very call, its tool and every parameter (digest.ts, exactCallId), or null when it cannot be read. Never throws, never sent. */
+  callOf(tool: string, params: Record<string, unknown>): string | null;
   /**
    * One use of the model's tool `confirm_identity` (Founder Mode, F5; confirm.ts): who writes is the
    * harness's, the channel read through the same aliases as the check. Never throws.
    */
-  confirm(call: { who: { channel: string | null; sender: string | null }; args: unknown; operation: string | null; verification: string | null }): Promise<ConfirmOutcome>;
+  confirm(call: { who: { channel: string | null; sender: string | null }; args: unknown; operation: string | null; check?: string | null; ran?: boolean | "other"; verification: string | null }): Promise<ConfirmOutcome>;
 }
 
 export function createGuard(options: GuardOptions): Guard {
@@ -310,7 +324,8 @@ export function createGuard(options: GuardOptions): Guard {
 
   /** The harness says owner, and Overtable confirmed this very sender as the owner within the last day. */
   const confirmedOwner = (who: Who, channel: PeopleChannel | null, state: GuardState): boolean => {
-    if (who.owner !== true || channel === null) return false;
+    // On a channel anyone can claim, Overtable never confirms an owner: one kept from before is not believed (review of #918, F1).
+    if (who.owner !== true || channel === null || CLAIMED_CHANNELS.has(channel)) return false;
     const sender = senderId(who.sender);
     if (sender === null) return false;
     const at = state.owners[ownerDigest(channel, sender)];
@@ -491,9 +506,24 @@ export function createGuard(options: GuardOptions): Guard {
         return null;
       }
     },
+    actionOf(tool, params) {
+      try {
+        const mapped = mapToolCall(options.marks, tool, params);
+        return mapped.ok ? actionId(mapped.operation, mapped.keyParts, params) : null;
+      } catch {
+        return null;
+      }
+    },
+    callOf(tool, params) {
+      try {
+        return exactCallId(tool, params);
+      } catch {
+        return null;
+      }
+    },
     async confirm(call) {
       const channel = typeof call.who.channel === "string" ? channelOf(call.who.channel) : null;
-      return confirmIdentity({ url: options.url, agentKey, who: { channel, sender: call.who.sender }, args: call.args, operation: call.operation, verification: call.verification, timeoutMs, fetch: doFetch });
+      return confirmIdentity({ url: options.url, agentKey, who: { channel, sender: call.who.sender }, args: call.args, operation: call.operation, check: call.check ?? null, ran: call.ran ?? false, verification: call.verification, timeoutMs, fetch: doFetch });
     },
     async decide(call) {
       const started = now();

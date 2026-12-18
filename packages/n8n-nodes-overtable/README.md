@@ -36,7 +36,7 @@ The node's **Sender** is the sender's id as the trigger gives it: for Telegram,
 is a Stranger. **Sender Says They Are the Owner** is off by default; when an expression sets it,
 Overtable still decides, and believes it only for an account of the person marked as the owner.
 
-A phone number or an e-mail address can be faked: on the **Phone**, **SMS** and **Mail** channels a
+A phone number or an e-mail address can be faked: on the **iMessage**, **Phone**, **SMS** and **Mail** channels a
 sender is a Stranger until a code confirms them (the people plan, section 3).
 
 ## The same rules as the OpenClaw and Hermes plugins
@@ -73,7 +73,7 @@ empty, which is the stricter case.
 | Operation | The operation as your Overtable rules name it, e.g. `orders.cancel` |
 | Input | The action's parameters as JSON, exactly as the action will run |
 | Rule Fields | Name and path into the input of each field a rule may read, only the method's rule fields (`amount`: `amount`, `currency`: `currency`); another field is refused before any rule |
-| Run-Once Key | Paths into the input, comma separated, that name the business action (`order.id`). A second item with the same key runs nothing. |
+| Run-Once Key | Paths into the input, comma separated, that name the business action (`order.id`). Once your rules are applied and a call with that key has run, Overtable refuses any other call with it for 7 days. While the agent observes, nothing is stopped. |
 
 The credential **Overtable API** holds the address (`https://app.overtable.dev`) and the agent key
 (scope `relais:send`). **Saving the credential registers the plugin for the agent**

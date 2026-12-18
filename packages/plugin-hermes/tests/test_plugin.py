@@ -6,11 +6,14 @@ result; a callback that raises blocks.
 """
 
 import copy
+import functools
 import json
 import os
 import shutil
 import stat
 import tempfile
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -36,7 +39,7 @@ class Relay:
         self.sent = []
 
     def post(self, url, headers, body, timeout_s):
-        self.sent.append({"url": url, "auth": headers.get("authorization"), "body": json.loads(body.decode("utf-8")), "timeout": timeout_s})
+        self.sent.append({"url": url, "auth": headers.get("authorization"), "body": json.loads(body.decode("utf-8")) if body is not None else None, "timeout": timeout_s})
         r = self.replies.pop(0) if self.replies else "network"
         if r == "network":
             raise OSError("ECONNREFUSED")
@@ -609,6 +612,94 @@ class ConfirmIdentity(Base):
         self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["unavailable"])
         self.assertEqual(len(relay.sent), 3)
 
+    CLAIMED = (("mail", "jonas@atlas.example"), ("sms", "+4915550001"), ("phone", "+4915550001"), ("imessage", "+4915550001"))
+    SENT_CODE = {"status": 200, "body": {"verification": "pv_claimed"}}
+
+    def on(self, platform, sender):
+        """The stranger's refund, written on another platform."""
+        f = copy.deepcopy(FIX["telegram_stranger_refund"])
+        f["pre_llm_call"].update(platform=platform, sender_id=sender)
+        return f
+
+    def test_a_call_that_ran_because_the_agent_observes_is_never_the_one_to_confirm(self):
+        """Review of #915, N1: on mail, sms and phone, the agent would be told to make a call that already ran again."""
+        ran = answer(check="pc_ran", outcome="deny", say="Refused.", observing=True)
+        refused = answer(check="pc_refused", outcome="deny", say="Refused.")
+        confirmed = {"status": 200, "body": {"confirmed": True}}
+        for platform, sender in self.CLAIMED:
+            with self.subTest(platform):
+                f = self.on(platform, sender)
+                # Observed: the refund ran. No code is asked.
+                h, relay, plugin = self.setup([ran, self.SENT_CODE, confirmed])
+                h.turn(f["pre_llm_call"])
+                self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+                self.assertEqual(relay.sent[0]["body"]["who"]["channel"], platform)
+                self.assertEqual(self.call(h, plugin, f, {"person": "Jonas Weber"}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(len(relay.sent), 1)
+                # Refused and a code asked, then the owner switches to observing and the same call runs: the code is too late.
+                h, relay, plugin = self.setup([refused, self.SENT_CODE, ran, confirmed])
+                h.turn(f["pre_llm_call"])
+                self.assertTrue(h.tool(f["pre_tool_call"])["blocked"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+                self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(len(relay.sent), 3)
+                # Enforcing again: the next refused call can be confirmed.
+                h, relay, plugin = self.setup([ran, refused, self.SENT_CODE])
+                h.turn(f["pre_llm_call"])
+                h.tool(f["pre_tool_call"])
+                h.tool(f["pre_tool_call"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+                self.assertEqual(relay.sent[2]["body"]["check"], "pc_refused")
+
+    def test_a_call_that_ran_unchecked_while_observing_leaves_no_earlier_call_to_confirm(self):
+        f = self.on("mail", "jonas@atlas.example")
+        # Refused and a code asked; then Overtable refuses to read the same call and says the agent observes, so it runs.
+        h, relay, plugin = self.setup([answer(check="pc_refused", outcome="deny", say="Refused."), self.SENT_CODE, {"status": 400, "body": {}}, {"status": 200, "body": {"mode": "observing", "line": "x"}}])
+        h.turn(f["pre_llm_call"])
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+
+    def test_on_a_channel_its_platform_vouches_for_an_observed_call_is_not_made_again_after_a_code_either(self):
+        ran = answer(check="pc_ran", outcome="deny", say="Refused.", observing=True)
+        confirmed = {"status": 200, "body": {"confirmed": True}}
+        for platform in ("telegram", "whatsapp", "signal", "discord", "slack"):
+            with self.subTest(platform):
+                f = self.on(platform, "48213377")
+                # Refused and a code asked, then the owner switches to observing and the same call runs: "You can go on." would run it twice.
+                h, relay, plugin = self.setup([self.REFUSED, self.SENT_CODE, ran, confirmed])
+                h.turn(f["pre_llm_call"])
+                h.tool(f["pre_tool_call"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+                self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+                # Observing from the start: no code is asked, and none is read back.
+                h, relay, plugin = self.setup([ran, self.SENT_CODE, confirmed])
+                h.turn(f["pre_llm_call"])
+                h.tool(f["pre_tool_call"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(len(relay.sent), 1)
+
+    def test_the_call_has_already_run_is_said_only_of_the_last_call(self):
+        ran = answer(check="pc_ran", outcome="deny", say="Refused.", observing=True)
+        f = self.on("mail", "jonas@atlas.example")
+        # Observed, then the key is refused: that call did not run, and there is no check to name.
+        h, relay, plugin = self.setup([ran, {"status": 401, "body": {}}])
+        h.turn(f["pre_llm_call"])
+        h.tool(f["pre_tool_call"])
+        self.assertTrue(h.tool(f["pre_tool_call"])["blocked"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["cannot"])
+        # A refused call is still the one to confirm after a call that only bore the tool's name ran.
+        h, relay, plugin = self.setup([answer(check="pc_refused", outcome="deny", say="Refused."), ran, self.SENT_CODE])
+        h.turn(f["pre_llm_call"])
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(h.tool(dict(f["pre_tool_call"], tool_name="confirm_identity", args={"other": 1})), {"blocked": False})
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        self.assertEqual(relay.sent[2]["body"]["check"], "pc_refused")
+
     def test_the_tool_is_never_checked_and_a_code_belongs_to_its_sender(self):
         h, relay, plugin = self.setup([self.REFUSED, {"status": 200, "body": {"verification": "pv_one"}}])
         f = FIX["telegram_stranger_refund"]
@@ -619,6 +710,564 @@ class ConfirmIdentity(Base):
         h.turn(dict(f["pre_llm_call"], turn_id="turn-2", sender_id="99999999"))
         self.assertEqual(self.call(h, plugin, f, {"code": "123456"}, turn_id="turn-2"), pc.CONFIRM_SAY["wrong"])
         self.assertEqual([s["url"] for s in relay.sent], ["https://app.overtable.dev/v1/people/check", self.VERIFY])
+
+
+class IMessageIsClaimed(Base):
+    """An SMS or RCS reaches Apple Messages too, and Hermes gives both as imessage: there a code confirms one check."""
+
+    SENT_CODE = {"status": 200, "body": {"verification": "pv_claimed"}}
+    REFUSED = answer(check="pc_refused", outcome="deny", say="Refused.")
+    call, on = ConfirmIdentity.call, ConfirmIdentity.on
+
+    def setUp(self):
+        super().setUp()
+        self.logs = []
+
+    def test_photon_is_refused_unsent_and_aliased_to_imessage_it_names_its_check(self):
+        f = self.on("photon", "+4915550199")
+        h, relay, plugin = self.setup([self.REFUSED])
+        h.turn(f["pre_llm_call"])
+        self.assertTrue(h.tool(f["pre_tool_call"])["blocked"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["cannot"])
+        self.assertEqual(relay.sent, [])
+        for platform, settings in (("photon", {"channel_aliases": {"photon": "imessage"}}), ("bluebubbles", None)):
+            with self.subTest(platform):
+                f = self.on(platform, "+4915550199")
+                h, relay, plugin = self.setup([self.REFUSED, self.SENT_CODE, {"status": 200, "body": {"confirmed": True}}], settings=settings)
+                h.turn(f["pre_llm_call"])
+                self.assertTrue(h.tool(f["pre_tool_call"])["blocked"])
+                self.assertEqual(relay.sent[0]["body"]["who"], {"channel": "imessage", "sender": "+4915550199", "owner": False})
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+                self.assertEqual((relay.sent[1]["body"]["who"]["channel"], relay.sent[1]["body"]["check"]), ("imessage", "pc_refused"))
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["confirmedOnce"])
+
+
+class OwnerKeptOnAClaimedChannel(unittest.TestCase):
+    """Attack review of #918, F1: the same three tests as packages/people-check/src/owner-claimed.test.ts."""
+
+    def play(self, after):
+        n = [0]
+
+        def post(url, headers, body, timeout_s):
+            n[0] += 1
+            if n[0] > 1 and after == "down":
+                raise OSError("down")
+            reply = {"mode": "enforcing", "line": "x"} if url.endswith("/mode") else answer(owner=n[0] == 1, outcome="allow" if n[0] == 1 else "deny")["body"]
+            return 200, json.dumps(reply).encode("utf-8")
+
+        marks = pc.parse_marks({"refund": {"operation": "money.refund", "fields": {"amount": "amount"}}})
+        return pc.Guard(url="https://relay.example", agent_key=KEY, marks=marks, post=post)
+
+    def decide(self, guard, channel, amount):
+        return guard.decide({"channel": channel, "sender": "+4915550177", "owner": True}, "refund", {"amount": amount})["action"]
+
+    def test_a_kept_from_before_then_an_outage(self):
+        for channel in ("imessage", "phone", "sms"):
+            with self.subTest(channel):
+                g = self.play("down")
+                self.assertEqual(self.decide(g, channel, 1), "run")
+                self.assertEqual(self.decide(g, channel, 999), "refuse")
+
+    def test_b_kept_from_before_then_a_call_that_cannot_be_put_into_a_check(self):
+        for channel in ("imessage", "phone", "sms"):
+            with self.subTest(channel):
+                g = self.play("up")
+                self.assertEqual(self.decide(g, channel, 1), "run")
+                self.assertEqual(self.decide(g, channel, {"v": 999}), "refuse")
+
+    def test_c_one_checked_answer_ends_it(self):
+        for channel in ("imessage", "phone", "sms"):
+            with self.subTest(channel):
+                g = self.play("up")
+                self.decide(g, channel, 1)
+                self.decide(g, channel, 2)
+                self.assertEqual(self.decide(g, channel, {"v": 999}), "refuse")
+
+    def test_on_a_channel_the_platform_vouches_for_the_confirmed_owner_still_runs_in_an_outage(self):
+        g = self.play("down")
+        self.decide(g, "whatsapp", 1)
+        self.assertEqual(self.decide(g, "whatsapp", 2), "run")
+
+
+class NeverBackToACallThatRan(Base):
+    """Attack review of #917: on a platform channel, a code never leads back to a call that ran while observing."""
+
+    RAN = answer(check="pc_ran", outcome="deny", say="Refused.", observing=True)
+    REFUSED_ONE = answer(check="pc_refused", outcome="deny", say="Refused.")
+    NO_CHECK = [{"status": 400, "body": {}}, {"status": 200, "body": {"mode": "enforcing", "line": "x"}}]
+    OK = {"status": 200, "body": {"confirmed": True}}
+
+    SENT_CODE = {"status": 200, "body": {"verification": "pv_claimed"}}
+    call = ConfirmIdentity.call
+
+    def setUp(self):
+        super().setUp()
+        self.logs = []
+
+    def start(self, replies):
+        h, relay, plugin = self.setup(replies)
+        f = FIX["telegram_stranger_refund"]
+        h.turn(f["pre_llm_call"])
+        other = dict(f["pre_tool_call"], tool_name="order_status", args={})
+        return h, relay, plugin, f, other
+
+    def test_h1_then_another_call_is_refused_with_no_check(self):
+        h, relay, plugin, f, other = self.start([self.RAN, *self.NO_CHECK, self.SENT_CODE, self.OK])
+        self.assertFalse(h.tool(f["pre_tool_call"])["blocked"])
+        self.assertTrue(h.tool(other)["blocked"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["cannot"])
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["wrong"])
+        self.assertEqual(len(relay.sent), 3)
+
+    def test_h1b_a_code_asked_before_the_call_ran_is_forgotten(self):
+        h, relay, plugin, f, other = self.start([self.REFUSED_ONE, self.SENT_CODE, self.RAN, *self.NO_CHECK, self.OK])
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        self.assertFalse(h.tool(f["pre_tool_call"])["blocked"])
+        self.assertTrue(h.tool(other)["blocked"])
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["wrong"])
+        self.assertEqual(len(relay.sent), 5)
+
+    def test_h8_then_the_owners_call_runs_unchecked_in_an_outage_or_checked(self):
+        for later in ("network", answer(check="pc_own2", owner=True)):
+            with self.subTest(str(later)[:7]):
+                h, relay, plugin = self.setup([answer(check="pc_own", owner=True, observing=True), self.RAN, later, self.SENT_CODE, self.OK], settings={"owner_senders": [{"channel": "telegram", "id": "11223344"}]})
+                f = FIX["telegram_stranger_refund"]
+                # One group conversation: the owner's turns and the stranger's, in the same session.
+                h.turn(f["pre_llm_call"])
+                h.turn(dict(f["pre_llm_call"], turn_id="turn-own", sender_id="11223344"))
+                own = dict(f["pre_tool_call"], turn_id="turn-own", tool_name="order_status", args={})
+                self.assertFalse(h.tool(own)["blocked"])
+                self.assertFalse(h.tool(f["pre_tool_call"])["blocked"])
+                self.assertFalse(h.tool(own)["blocked"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+                self.assertEqual(len(relay.sent), 3)
+
+    def test_a_later_call_refused_with_a_check_is_the_one_to_confirm(self):
+        h, relay, plugin, f, other = self.start([self.RAN, self.REFUSED_ONE, self.SENT_CODE, self.OK])
+        h.tool(f["pre_tool_call"])
+        h.tool(other)
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        self.assertEqual(relay.sent[2]["body"]["what"], {"operation": "order_status"})
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["confirmed"])
+
+    def test_h3_a_code_asked_for_a_refused_call_then_another_one_runs(self):
+        elsewhere = copy.deepcopy(FIX["telegram_stranger_refund"]["pre_tool_call"])
+        elsewhere["args"]["order"] = {"id": "ANOTHER"}
+        for second in (None, elsewhere):
+            with self.subTest("another tool" if second is None else "another order"):
+                h, relay, plugin, f, other = self.start([self.REFUSED_ONE, self.SENT_CODE, self.RAN, self.OK])
+                self.assertTrue(h.tool(f["pre_tool_call"])["blocked"])
+                self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+                self.assertFalse(h.tool(second or other)["blocked"])
+                self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannot"])
+                self.assertEqual(len(relay.sent), 3)
+
+    def held(self, replies, nth):
+        """As start, with the relay's nth request held until go is set."""
+        h, relay, plugin, f, _ = self.start(replies)
+        reached, go, real = threading.Event(), threading.Event(), plugin.guard.post
+
+        def post(url, headers, body, timeout_s):
+            out = real(url, headers, body, timeout_s)
+            if len(relay.sent) == nth and not reached.is_set():
+                reached.set()
+                go.wait(2)
+            return out
+
+        plugin.guard.post = post
+        self.addCleanup(go.set)
+        return h, relay, plugin, f, reached, go
+
+    def later(self, work):
+        out = []
+        t = threading.Thread(target=lambda: out.append(work()), daemon=True)
+        t.start()
+
+        def done():
+            t.join(5)
+            self.assertFalse(t.is_alive())
+            return out[0]
+
+        return done
+
+    def read_back(self, h, plugin, f, args):
+        pre = dict(f["pre_tool_call"], tool_name="confirm_identity", args=args, tool_call_id="call_c")
+        self.assertEqual(h.tool(pre), {"blocked": False})
+        return lambda: plugin.confirm_identity(args, session_id=pre["session_id"])
+
+    def test_in_the_same_turn_a_code_waits_for_the_calls_pending_check(self):
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.RAN, self.OK], 3)
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        ran = self.later(lambda: h.tool(f["pre_tool_call"]))
+        self.assertTrue(reached.wait(2))
+        said = self.later(self.read_back(h, plugin, f, {"code": "123456"}))
+        time.sleep(0.05)
+        go.set()
+        self.assertEqual(ran(), {"blocked": False})
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(len(relay.sent), 3)
+
+    def test_in_the_same_turn_a_call_that_runs_while_its_code_is_asked_or_read_back_is_not_confirmed(self):
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.OK, self.RAN], 3)
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        said = self.later(self.read_back(h, plugin, f, {"code": "123456"}))
+        self.assertTrue(reached.wait(2))
+        self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+        go.set()
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannotRan"])
+
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.RAN, self.OK], 2)
+        h.tool(f["pre_tool_call"])
+        said = self.later(self.read_back(h, plugin, f, {}))
+        self.assertTrue(reached.wait(2))
+        self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+        go.set()
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(len(relay.sent), 3)
+
+        # Another call runs while the code for the refused one is being asked: the refused one is not said to have run.
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.RAN], 2)
+        h.tool(f["pre_tool_call"])
+        said = self.later(self.read_back(h, plugin, f, {}))
+        self.assertTrue(reached.wait(2))
+        self.assertEqual(h.tool(dict(f["pre_tool_call"], tool_name="order_status", args={})), {"blocked": False})
+        go.set()
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannot"])
+
+        # It runs, then another call is refused, all while its code is being asked: that code is for nothing.
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.RAN, self.REFUSED_ONE, self.OK], 2)
+        h.tool(f["pre_tool_call"])
+        said = self.later(self.read_back(h, plugin, f, {}))
+        self.assertTrue(reached.wait(2))
+        self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+        self.assertTrue(h.tool(dict(f["pre_tool_call"], tool_name="order_status", args={}))["blocked"])
+        go.set()
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["wrong"])
+
+    def test_a_code_overtable_confirmed_is_said_confirmed_when_the_last_wait_runs_out(self):
+        # Second review of #917, N3: the checks of the conversation overlap without a gap, so the wait after the answer ends by its limit.
+        h, relay, plugin, f, _, _ = self.held([self.REFUSED_ONE, self.SENT_CODE, self.OK], 99)
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        sid, post = f["pre_tool_call"]["session_id"], plugin.guard.post
+
+        def checks_start(*args):
+            # From the moment the code is read back, the conversation always has a check pending.
+            with plugin.lock:
+                plugin.checking[sid] = 1
+            return post(*args)
+
+        plugin.guard.post = checks_start
+        plugin.guard.timeout_ms = 1
+        self.logs.clear()
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["confirmed"])
+        self.assertEqual(len(self.logs), 1)
+        # The code is used, as after any confirmation.
+        del plugin.checking[sid]
+        self.assertEqual(self.call(h, plugin, f, {"code": "123456"}), pc.CONFIRM_SAY["wrong"])
+        self.assertEqual(len(relay.sent), 3)
+
+    def test_when_the_last_wait_runs_out_a_call_that_ran_meanwhile_is_still_said_to_have_run(self):
+        h, relay, plugin, f, reached, go = self.held([self.REFUSED_ONE, self.SENT_CODE, self.OK, self.RAN], 3)
+        h.tool(f["pre_tool_call"])
+        self.assertEqual(self.call(h, plugin, f, {}), pc.CONFIRM_SAY["sent"])
+        waits = iter([True, False])
+        plugin._settled = lambda sid: next(waits)
+        said = self.later(self.read_back(h, plugin, f, {"code": "123456"}))
+        self.assertTrue(reached.wait(2))
+        self.assertEqual(h.tool(f["pre_tool_call"]), {"blocked": False})
+        go.set()
+        self.assertEqual(said(), pc.CONFIRM_SAY["cannotRan"])
+
+    def test_when_the_first_wait_runs_out_nothing_is_asked_of_overtable(self):
+        h, relay, plugin, f, _, _ = self.held([self.REFUSED_ONE, self.SENT_CODE], 99)
+        h.tool(f["pre_tool_call"])
+        plugin._settled = lambda sid: False
+        self.assertEqual(self.read_back(h, plugin, f, {})(), pc.CONFIRM_SAY["unavailable"])
+        self.assertEqual(len(relay.sent), 1)
+
+
+def on_both_channels(test):
+    """Runs the test on a channel its platform vouches for, then on one where anyone can write the sender."""
+
+    @functools.wraps(test)
+    def run(self):
+        for platform, sender, go in self.CHANNELS:
+            with self.subTest(platform=platform):
+                test(self, platform, sender, go)
+
+    return run
+
+
+class NeverBackToACallThatRanEnforcing(Base):
+    """Second attack review of #917, P5, and attack review of #919: on an enforcing agent, a code never leads back to the very
+    call that ran since it was asked, and a call that did not run is never said to have run."""
+
+    NO_KEY = {"refund_order": {"operation": "money.refund", "fields": {"amount": "amount", "currency": "currency"}}}
+    WAITS = answer(check="pc_wait", outcome="escalate", waits={"for": "owner", "until": "2026-12-17T12:00:00.000Z"})
+    REFUSED_ONE = answer(check="pc_refused", outcome="deny", say="Refused.")
+    ALLOWED = answer(check="pc_run", outcome="allow")
+    SENT_CODE = {"status": 200, "body": {"verification": "pv_x"}}
+    OK = {"status": 200, "body": {"confirmed": True}}
+    REPORTED = {"status": 200, "body": {}}
+    READ = {"code": "123456"}
+    ORDER2 = {"order": {"id": "2000"}}
+    # A platform that vouches for its sender, and one where anyone can write it.
+    CHANNELS = (("telegram", "48213377", pc.CONFIRM_SAY["confirmed"]), ("mail", "jonas@atlas.example", pc.CONFIRM_SAY["confirmedOnce"] + pc.mail_answer_say("jonas@atlas.example")))
+
+    def start(self, replies, platform, sender, marks=None, **home):
+        h, relay, plugin = self.setup(replies, marks=marks or self.NO_KEY, **home)
+        self.h, self.relay, self.plugin, self.platform, self.sender, self.n = h, relay, plugin, platform, sender, 0
+        return h, relay, plugin
+
+    def pre(self, turn, sender=None, **over):
+        """A tool call in a turn of its own choice, after that turn's pre_llm_call, with an id of its own."""
+        f = copy.deepcopy(FIX["telegram_stranger_refund"])
+        self.h.turn(dict(f["pre_llm_call"], platform=self.platform, sender_id=sender or self.sender, turn_id=turn))
+        self.n += 1
+        return dict(f["pre_tool_call"], turn_id=turn, tool_call_id="call_%d" % self.n, **over)
+
+    def refund(self, turn, over=None, tool=None, sender=None):
+        pre = self.pre(turn, sender)
+        pre["args"].update(over or {})
+        if tool is not None:
+            pre["tool_name"] = tool
+        return pre
+
+    def run_(self, pre):
+        """True when the tool may run."""
+        return not self.h.tool(pre)["blocked"]
+
+    def result(self, pre, **over):
+        self.h.after(after_of({"pre_tool_call": pre}, **over))
+
+    def confirm(self, turn, args):
+        pre = self.pre(turn, tool_name="confirm_identity", args=args)
+        self.assertEqual(self.h.tool(pre), {"blocked": False})
+        return self.plugin.confirm_identity(args, session_id=pre["session_id"])
+
+    def during(self, path, nth, work):
+        """Runs work while the relay's nth answer on path is on its way."""
+        real, seen = self.plugin.guard.post, []
+
+        def post(url, *rest):
+            out = real(url, *rest)
+            if url.endswith(path):
+                seen.append(url)
+                if len(seen) == nth:
+                    work()
+            return out
+
+        self.plugin.guard.post = post
+
+    def confirms(self):
+        return [s for s in self.relay.sent if s["url"].endswith("/verify/confirm")]
+
+    def asks(self):
+        return [s for s in self.relay.sent if s["url"].endswith("/verify")]
+
+    @on_both_channels
+    def test_a_code_is_asked_then_the_call_runs(self, platform, sender, go):
+        for first, over in ((self.WAITS, {"result": '{"refunded": true}'}), (self.REFUSED_ONE, {"result": "{}"}), (self.WAITS, {"status": "error", "result": "the payment service did not answer"})):
+            self.start([first, self.SENT_CODE, self.ALLOWED, self.REPORTED, self.OK], platform, sender)
+            self.assertFalse(self.run_(self.refund("t1")))
+            self.assertEqual(self.confirm("t1", {}), pc.CONFIRM_SAY["sent"])
+            ran = self.refund("t2")
+            self.assertTrue(self.run_(ran))
+            self.result(ran, **over)
+            self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannotRan"])
+            self.assertEqual(self.confirm("t4", self.READ), pc.CONFIRM_SAY["cannotRan"])
+            self.assertEqual(self.confirms(), [])
+
+    def asked_with_no_refused_call(self, platform, turn):
+        """A code is sent where it confirms the person; elsewhere a code is for one refused call, and there is none."""
+        mail = platform == "mail"
+        self.assertEqual(self.confirm(turn, {}), pc.CONFIRM_SAY["cannot" if mail else "sent"])
+        self.assertEqual(len(self.asks()), 0 if mail else 1)
+
+    @on_both_channels
+    def test_a_code_asked_in_the_turn_where_a_call_ran(self, platform, sender, go):
+        for first in ([], [self.WAITS]):
+            self.start([*first, self.ALLOWED, self.SENT_CODE], platform, sender)
+            for _ in first:
+                self.run_(self.refund("t1"))
+            self.assertTrue(self.run_(self.refund("t2")))
+            self.asked_with_no_refused_call(platform, "t2")
+
+    @on_both_channels
+    def test_after_two_calls_that_ran_in_different_turns_the_code_names_the_last_one(self, platform, sender, go):
+        self.start([self.ALLOWED, self.ALLOWED, self.SENT_CODE], platform, sender)
+        self.run_(self.refund("t1", tool="order_status"))
+        self.run_(self.refund("t2"))
+        self.asked_with_no_refused_call(platform, "t2")
+        if platform != "mail":
+            self.assertEqual(self.asks()[0]["body"]["what"], {"operation": "money.refund"})
+
+    # Second attack review of #919, L2.
+    @on_both_channels
+    def test_a_lookup_ran_then_in_the_same_turn_a_code_is_asked_for_a_refund_not_tried_yet(self, platform, sender, go):
+        self.start([self.ALLOWED, self.SENT_CODE, self.OK], platform, sender)
+        self.run_(self.refund("t1", tool="order_status"))
+        self.asked_with_no_refused_call(platform, "t1")
+        if platform != "mail":
+            self.assertEqual(self.confirm("t2", self.READ), go)
+
+    def test_a_lookup_ran_a_code_is_asked_the_same_lookup_runs_again(self):
+        self.start([self.ALLOWED, self.SENT_CODE, self.ALLOWED, self.REPORTED, self.OK], *self.CHANNELS[0][:2])
+        self.run_(self.refund("t1", tool="order_status"))
+        self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["sent"])
+        again = self.refund("t2", tool="order_status")
+        self.run_(again)
+        self.result(again, result="{}")
+        self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannot"])
+        self.assertEqual(self.confirms(), [])
+
+    @on_both_channels
+    def test_in_the_same_turn_the_call_runs_while_its_code_is_asked_or_read_back(self, platform, sender, go):
+        self.start([self.WAITS, self.SENT_CODE, self.ALLOWED], platform, sender)
+        self.run_(self.refund("t1"))
+        self.during("/verify", 1, lambda: self.assertTrue(self.run_(self.refund("t2"))))
+        self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["cannotRan"])
+        self.start([self.WAITS, self.SENT_CODE, self.OK, self.ALLOWED], platform, sender)
+        self.run_(self.refund("t1"))
+        self.confirm("t1", {})
+        self.during("/verify/confirm", 1, lambda: self.assertTrue(self.run_(self.refund("t2"))))
+        self.assertEqual(self.confirm("t2", self.READ), pc.CONFIRM_SAY["cannotRan"])
+
+    @on_both_channels
+    def test_a_confirmation_stays_legitimate_while_the_call_has_not_run(self, platform, sender, go):
+        # Still waiting, or refused again with no check (an outage).
+        for meanwhile in (self.WAITS, "network"):
+            self.start([self.WAITS, self.SENT_CODE, meanwhile, self.OK], platform, sender)
+            self.run_(self.refund("t1"))
+            self.confirm("t1", {})
+            self.assertFalse(self.run_(self.refund("t2")))
+            self.assertEqual(self.confirm("t2", self.READ), go)
+
+    @on_both_channels
+    def test_only_the_very_call_that_ran(self, platform, sender, go):
+        # With the order as the key, as the builder marks it: the same order with another amount is the same action, yet another call.
+        for marks, over, tool in ((self.NO_KEY, {}, "order_status"), (self.NO_KEY, self.ORDER2, None), (MARKS, {"amount": 20}, None)):
+            self.start([self.WAITS, self.SENT_CODE, self.ALLOWED, self.OK], platform, sender, marks)
+            self.run_(self.refund("t1"))
+            self.assertEqual(self.confirm("t1", {}), pc.CONFIRM_SAY["sent"])
+            self.assertTrue(self.run_(self.refund("t2", over, tool)))
+            self.assertEqual(self.confirm("t3", self.READ), go)
+            self.assertEqual(len(self.confirms()), 1)
+
+    # Attack review of #919.
+    @on_both_channels
+    def test_f1_one_request_ran_the_refused_one_is_another_or_the_same_refused_again(self, platform, sender, go):
+        for replies, calls in (
+            ([self.REFUSED_ONE, self.ALLOWED], [self.ORDER2, {}]),
+            ([self.ALLOWED, self.REFUSED_ONE], [{}, self.ORDER2]),
+            ([self.ALLOWED, self.REFUSED_ONE], [{}, {}]),
+            # Refused with no check: an outage.
+            ([self.ALLOWED, "network"], [{}, self.ORDER2]),
+        ):
+            self.start([self.WAITS, self.SENT_CODE, *replies, self.OK], platform, sender)
+            self.run_(self.refund("t1"))
+            self.confirm("t1", {})
+            for over in calls:
+                self.run_(self.refund("t2", over))
+            self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannot"])
+            self.assertEqual(self.confirms(), [])
+
+    def test_f1_the_request_runs_while_its_code_is_read_back_and_the_refused_one_is_another(self):
+        self.start([self.WAITS, self.SENT_CODE, self.REFUSED_ONE, self.OK, self.ALLOWED], *self.CHANNELS[0][:2])
+        self.run_(self.refund("t1"))
+        self.confirm("t1", {})
+        self.run_(self.refund("t1", self.ORDER2))
+        self.during("/verify/confirm", 1, lambda: self.assertTrue(self.run_(self.refund("t2"))))
+        self.assertEqual(self.confirm("t2", self.READ), pc.CONFIRM_SAY["cannot"])
+
+    @on_both_channels
+    def test_f2_in_a_later_turn_a_code_asked_before_the_call_is_tried(self, platform, sender, go):
+        # A lookup ran, then a refund not tried yet; a refund ran, then the same one is wanted again.
+        for tool in ("order_status", None):
+            self.start([self.ALLOWED, self.SENT_CODE, self.OK], platform, sender)
+            self.assertTrue(self.run_(self.refund("t1", tool=tool)))
+            if platform == "mail":
+                # There a code is for one refused call, and there is none.
+                self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["cannot"])
+                self.assertEqual(self.asks(), [])
+            else:
+                self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["sent"])
+                self.assertEqual(self.confirm("t3", self.READ), go)
+
+    def test_f2_a_code_sent_with_no_refused_call_is_not_confirmed_once_the_call_it_names_runs(self):
+        self.start([self.ALLOWED, self.SENT_CODE, self.ALLOWED, self.OK], *self.CHANNELS[0][:2])
+        self.run_(self.refund("t1"))
+        self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["sent"])
+        self.run_(self.refund("t3"))
+        self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannot"])
+        self.assertEqual(self.confirms(), [])
+
+    @on_both_channels
+    def test_a_code_read_back_with_none_asked_is_only_a_wrong_code(self, platform, sender, go):
+        self.start([self.ALLOWED], platform, sender)
+        self.run_(self.refund("t1", tool="order_status"))
+        self.assertEqual(self.confirm("t1", self.READ), pc.CONFIRM_SAY["wrong"])
+
+    def test_a_call_that_runs_while_its_own_code_is_asked_leaves_an_earlier_code(self):
+        self.start([self.WAITS, self.SENT_CODE, self.WAITS, self.SENT_CODE, self.ALLOWED, self.OK], *self.CHANNELS[0][:2])
+        self.run_(self.refund("t1"))
+        self.confirm("t1", {})
+        self.run_(self.refund("t2", self.ORDER2))
+        self.during("/verify", 1, lambda: self.assertTrue(self.run_(self.refund("t2", self.ORDER2))))
+        self.assertEqual(self.confirm("t2", {}), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["confirmed"])
+
+    @on_both_channels
+    def test_the_same_request_later_the_call_tried_first(self, platform, sender, go):
+        self.start([self.REFUSED_ONE, self.SENT_CODE, self.OK, self.ALLOWED, self.REFUSED_ONE, self.SENT_CODE, self.OK], platform, sender)
+        for a, b in (("t1", "t2"), ("t4", "t5")):
+            self.assertFalse(self.run_(self.refund(a)))
+            self.assertEqual(self.confirm(a, {}), pc.CONFIRM_SAY["sent"])
+            self.assertEqual(self.confirm(b, self.READ), go)
+            if a == "t1":
+                self.assertTrue(self.run_(self.refund("t3")))
+
+    @on_both_channels
+    def test_f3_allowed_but_no_result_came_by_a_later_turn(self, platform, sender, go):
+        """Another plugin registered after ours blocks the allowed call: Hermes never runs it, so no result comes."""
+        h, _, _ = self.start([self.WAITS, self.SENT_CODE, self.ALLOWED, self.OK], platform, sender)
+        self.run_(self.refund("t1"))
+        self.confirm("t1", {})
+        h.hooks["pre_tool_call"].append(lambda **kw: {"action": "block", "message": "another plugin"})
+        self.assertFalse(self.run_(self.refund("t2")))
+        h.hooks["pre_tool_call"].pop()
+        # In its own turn the tool may still be running.
+        self.assertEqual(self.confirm("t2", self.READ), pc.CONFIRM_SAY["cannotRan"])
+        self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannot"])
+        self.assertEqual(self.confirms(), [])
+
+    @on_both_channels
+    def test_f4_a_code_still_confirms_after_another_call_ran_and_an_outage(self, platform, sender, go):
+        self.start([self.REFUSED_ONE, self.SENT_CODE, self.REFUSED_ONE, self.ALLOWED, "network", self.OK], platform, sender)
+        self.run_(self.refund("t1"))
+        self.confirm("t1", {})
+        self.run_(self.refund("t2", self.ORDER2))
+        self.assertTrue(self.run_(self.refund("t2", self.ORDER2)))
+        self.assertFalse(self.run_(self.refund("t2", tool="order_status")))
+        self.assertEqual(self.confirm("t3", self.READ), go)
+
+    @on_both_channels
+    def test_f6_in_a_shared_conversation_the_same_call_made_by_someone_else_or_by_the_owner(self, platform, sender, go):
+        for other, owner in (("777", False), ("900", True)):
+            self.start([self.REFUSED_ONE, self.SENT_CODE, self.ALLOWED, self.REPORTED, self.OK], platform, sender, settings={"owner_senders": [{"channel": platform, "id": "900"}]})
+            self.run_(self.refund("t1", tool="my_orders"))
+            self.confirm("t1", {})
+            theirs = self.refund("t2", tool="my_orders", sender=other)
+            self.assertTrue(self.run_(theirs))
+            self.result(theirs, result="{}")
+            self.assertEqual(self.confirm("t3", self.READ), pc.CONFIRM_SAY["cannotRan"] if owner else go)
 
 
 class OnlyTheOwnToolGoesUnchecked(Base):

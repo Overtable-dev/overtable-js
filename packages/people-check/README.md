@@ -32,7 +32,9 @@ What it does:
 After the tool ran on a check, `guard.report(check, { failed, result })` sends its result (short
 scalar fields only), at most 1.5 s, never twice after a timeout. `guard.confirm(...)` is one use of
 the model's tool `confirm_identity` (src/confirm.ts; the words and the shared cases in
-cases/confirm-cases.json), and `guard.operationOf(tool, params)` the operation a call is checked as.
+cases/confirm-cases.json), and `guard.operationOf(tool, params)` the operation a call is checked as. `ranObserving(decision)` is
+true when the tool ran because the agent observes: do not keep that call's check for `guard.confirm`,
+pass `ran: true` instead (`"other"` when the code is for another call), or the agent is told to make a call that already ran.
 
 What counts as an answer (the owner's decision of 2 December):
 
